@@ -68,7 +68,7 @@ public class Resolver  extends DnsBaseClass
 
 
 
-	/** The file of root (or other starting) servers in parley.dns.dnsDir, name=address lines; the root servers that come with the resolver (IANA's list, root.hints in this jar) are used without it */
+	/** The file of root (or other starting) servers in parley.dns.dnsDir, name=address lines (a file with none: no root servers); the root servers that come with the resolver (IANA's list, root.hints in this jar) are used without the file */
 	public static final String ROOT_HINTS_FILE = "root.hints";
 
 	private static final List<RemoteServer> sbelt = new CopyOnWriteArrayList<RemoteServer>();
@@ -466,8 +466,9 @@ public class Resolver  extends DnsBaseClass
 			} 
 		}
 
-		//  The file's list replaces the one of an earlier start in this JVM (it used to be added to it)
-		if( !fromFile.isEmpty() ) {
+		//  The file's list replaces the one of an earlier start in this JVM (it used to be added to it). A file with
+		//  no servers in it means none: a resolver that only answers from its cache and the zones it serves.
+		if( f.exists() ) {
 			sbelt.clear();
 			sbelt.addAll(fromFile);
 		} else if( sbelt.isEmpty() ) {

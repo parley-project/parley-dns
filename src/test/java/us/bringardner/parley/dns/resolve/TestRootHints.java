@@ -84,4 +84,26 @@ public class TestRootHints {
 			Resolver.setRootServersForTests(new ArrayList<>());
 		}
 	}
+
+	@Test
+	public void aFileWithNoServersMeansNoRootServers() throws Exception {
+		Resolver.setRootServersForTests(new ArrayList<>());
+		MemoryFileSourceFactory mem = new MemoryFileSourceFactory();
+		FileSource dir = mem.createFileSource("/dns-none");
+		dir.mkdirs();
+		try (java.io.OutputStream o = dir.getChild(Resolver.ROOT_HINTS_FILE).getOutputStream()) {
+			o.write("# no root servers: this resolver only knows what it serves\n".getBytes(StandardCharsets.UTF_8));
+		}
+		Properties p = new Properties();
+		p.setProperty("parley.dns.dnsDir", "/dns-none");
+		p.setProperty("parley.dns.resolvers", "1");
+		try {
+			Resolver.initResolver(p, mem);
+			assertEquals(0, Resolver.rootServers().size());
+		} finally {
+			Resolver.shutDown();
+			Resolver.awaitShutdown(5000);
+			Resolver.setRootServersForTests(new ArrayList<>());
+		}
+	}
 }
