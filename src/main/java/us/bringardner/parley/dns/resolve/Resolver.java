@@ -68,7 +68,7 @@ public class Resolver  extends DnsBaseClass
 
 
 
-	/** The file of root (or other starting) servers in parley.dns.dnsDir, name=address lines; the built-in list is used without it */
+	/** The file of root (or other starting) servers in parley.dns.dnsDir, name=address lines; the root servers that come with the resolver (IANA's list, root.hints in this jar) are used without it */
 	public static final String ROOT_HINTS_FILE = "root.hints";
 
 	private static final List<RemoteServer> sbelt = new CopyOnWriteArrayList<RemoteServer>();
@@ -455,34 +455,24 @@ public class Resolver  extends DnsBaseClass
 		FileSource f = dnsDir.getChild(ROOT_HINTS_FILE);
 
 
-		//  First load the properties from the file
-		Properties p = new Properties();
+		//  The file of this DNS server's own root servers, if it has one
+		List<RemoteServer> fromFile = new ArrayList<RemoteServer>();
 		if( f.exists() ) {
 			InputStream in = f.getInputStream();
 			try {
-				p.load(in);
+				fromFile = parseRootHints(in);
 			} finally {
 				IoUtils.closeQuietly(in);
 			} 
 		}
 
-		Iterator<Object> it = p.keySet().iterator();
-
 		//  The file's list replaces the one of an earlier start in this JVM (it used to be added to it)
-		List<RemoteServer> fromFile = new ArrayList<RemoteServer>();
-		while( it.hasNext() ) {
-			String key = (String)it.next();
-			RemoteServer svr = new RemoteServer(key);
-			String val = p.getProperty(key);
-			// format hostname=ip4,ip6,org name
-			String parts[] = val.split(",");
-			String ip4 = parts[0];
-			svr.addAddress(key,ip4);
-			fromFile.add(svr);
-		}
 		if( !fromFile.isEmpty() ) {
 			sbelt.clear();
 			sbelt.addAll(fromFile);
+		} else if( sbelt.isEmpty() ) {
+			//  Without a file, the root servers that come with the resolver
+			sbelt.addAll(builtInRootServers());
 		}
 		//sbeltSize = sbelt.size();
 
@@ -786,6 +776,42 @@ public class Resolver  extends DnsBaseClass
 	/** @param ms total time for one resolution, including referrals and CNAME hops */
 	public static void setResolveTimeout(long ms) {
 		resolveTimeout = Math.max(1, ms);
+	}
+
+	/** The resource with the root servers that come with the resolver (IANA's list). */
+	static final String BUILT_IN_ROOT_HINTS = "root.hints";
+
+	/** The root servers that come with the resolver, the IANA list in this jar. */
+	static List<RemoteServer> builtInRootServers() throws IOException {
+		try (InputStream in = Resolver.class.getResourceAsStream(BUILT_IN_ROOT_HINTS)) {
+			if( in == null ) {
+				throw new IOException("The root servers resource is missing from the jar");
+			}
+			return parseRootHints(in);
+		}
+	}
+
+	/**
+	 * Root servers from the text of a root.hints file: lines of hostname=IPv4 address[,IPv6 address,operator]
+	 * (java.util.Properties syntax; the IPv4 address is used).
+	 */
+	static List<RemoteServer> parseRootHints(InputStream in) throws IOException {
+		Properties p = new Properties();
+		p.load(in);
+		List<RemoteServer> ret = new ArrayList<RemoteServer>();
+		for(String key : new java.util.TreeSet<String>(p.stringPropertyNames())) {
+			RemoteServer svr = new RemoteServer(key);
+			// format hostname=ip4,ip6,org name
+			String parts[] = p.getProperty(key).split(",");
+			svr.addAddress(key, parts[0].trim());
+			ret.add(svr);
+		}
+		return ret;
+	}
+
+	/** For tests: the root servers the resolver starts from. */
+	static List<RemoteServer> rootServers() {
+		return new ArrayList<RemoteServer>(sbelt);
 	}
 
 	/** For tests: set the root ('safety belt') servers. */
