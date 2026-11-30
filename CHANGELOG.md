@@ -2,6 +2,13 @@
 
 ## parley-dns 2.0.0 (unreleased)
 
+### Changed (2026-11-29: the root servers come with the resolver)
+
+- **The resolver starts from IANA's root server list, which is in the jar** (`root.hints` beside `Resolver`). Until now
+  it had no starting servers unless the DNS directory had a `root.hints` (the documentation said otherwise), so
+  iterative resolution found nothing without one. A `root.hints` in `parley.dns.dnsDir` (`hostname=IPv4[,IPv6,operator]`
+  lines) still replaces the list. The jar's copy is IANA's list of 2026-11-29 (https://www.iana.org/domains/root/servers).
+
 ### Changed (2026-11-27: logging through System.Logger)
 
 - Logging levels come only from configuration (`parley.log.level[.name]`, or the logging backend's own). `Message.debugOn()`
