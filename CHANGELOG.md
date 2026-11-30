@@ -7,7 +7,8 @@
 - **The resolver starts from IANA's root server list, which is in the jar** (`root.hints` beside `Resolver`). Until now
   it had no starting servers unless the DNS directory had a `root.hints` (the documentation said otherwise), so
   iterative resolution found nothing without one. A `root.hints` in `parley.dns.dnsDir` (`hostname=IPv4[,IPv6,operator]`
-  lines) still replaces the list. The jar's copy is IANA's list of 2026-11-29 (https://www.iana.org/domains/root/servers).
+  lines) still replaces the list, and a `root.hints` with no servers in it means no root servers (the resolver then
+  answers only from its cache and the zones it serves). The jar's copy is IANA's list of 2026-11-29 (https://www.iana.org/domains/root/servers).
 
 ### Changed (2026-11-27: logging through System.Logger)
 
