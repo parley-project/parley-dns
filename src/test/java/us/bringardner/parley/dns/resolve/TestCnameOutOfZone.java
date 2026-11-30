@@ -68,6 +68,9 @@ public class TestCnameOutOfZone {
 
 	@BeforeAll
 	public static void setup() throws IOException {
+		// The target is meant to be unresolvable: no root servers. Any DnsServer that started earlier in this JVM
+		// has loaded the root servers that come with the resolver, and a real answer (NXDOMAIN) would be given.
+		Resolver.setRootServersForTests(new java.util.ArrayList<>());
 		dir = TestFiles.newFolder(tmp, "cnameout");
 		FileSource f = dir.getChild("out.test.txt");
 		try(Writer w = TestFiles.writer(f)) {
