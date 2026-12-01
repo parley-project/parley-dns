@@ -26,7 +26,7 @@
 package us.bringardner.parley.dns;
 
 /**
-This class represents a DNS String as described in RFC 1035 (a lable with a max length of 255, used in HINFO & MINFO)
+This class represents a DNS String as described in RFC 1035 (a lable with a max length of 255, used in HINFO &amp; MINFO)
 **/
 public class DnsString {
 

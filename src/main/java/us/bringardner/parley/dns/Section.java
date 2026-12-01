@@ -55,9 +55,9 @@ public class Section extends Utility {
 	}
 	/**
 	Construct a DNS Section
-	@param n Name
-	@param t Type
-	@param c Class
+	@param name Name
+	@param type Type
+	@param dnsClass Class
 	 **/
 	public Section(String name, int type, int dnsClass) 
 	{
@@ -78,9 +78,9 @@ public class Section extends Utility {
 	}
 	/**
 	Construct a DNS Section
-	@param n Name
-	@param t Type
-	@param c Class
+	@param name Name
+	@param type Type
+	@param dnsClass Class
 	 **/
 	public Section(String name, String type, String dnsClass) 
 	{

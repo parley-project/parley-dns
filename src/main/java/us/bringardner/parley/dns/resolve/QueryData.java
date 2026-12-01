@@ -153,7 +153,7 @@ public us.bringardner.parley.dns.Section getQuestion() {
 /**
  * Insert the method's description here.
  * Creation date: (10/16/2003 7:29:26 AM)
- * @return parley.dns.Section
+ * @param myQuestion the question
  */
 public void setQuestion(Section myQuestion) 
 {

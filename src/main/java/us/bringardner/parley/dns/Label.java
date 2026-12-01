@@ -79,7 +79,8 @@ public boolean equals(Object obj)
  * Compares two objects for equality. Returns a boolean that indicates
  * whether this object is equivalent to the specified object. This method
  * is used when an object is stored in a hashtable.
- * @param obj the Object to compare with
+ * @param other the Label to compare with
+ * @param doWildCard true if a wild card label matches any label
  * @return true if these Objects are equal; false otherwise.
  * @see java.util.Hashtable
  */

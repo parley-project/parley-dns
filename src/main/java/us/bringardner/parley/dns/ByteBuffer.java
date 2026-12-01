@@ -385,7 +385,7 @@ ARCOUNT         an unsigned 16 bit integer specifying the number of
 	/**
 	 * 
 	 * Creation date: (9/30/2001 10:21:44 AM)
-	 * @param args java.lang.String[]
+	 * @param file the name of the file to load
 	 */
 	public static ByteBuffer loadFromFile(String file)
 			throws Exception
@@ -419,7 +419,6 @@ ARCOUNT         an unsigned 16 bit integer specifying the number of
 	/**
 	 * 
 	 * Creation date: (9/30/2001 10:21:44 AM)
-	 * @param args java.lang.String[]
 	 */
 	public static String fn = "/Users/tony/test.txt";
 	

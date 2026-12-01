@@ -153,7 +153,7 @@ public  class Utility extends DnsBaseClass implements DNS {
 	Convert a Java short into two bytes and place them into a byte array
 	@param buf A byte array to Receive the bytes
 	@param idx array index to place the bytes
-	@param val a Java short 
+	@param s a Java short 
 	 **/
 	public static void setShort(byte [] buf, int idx, short s) {
 		buf[idx] = (byte)(s >> 8);
