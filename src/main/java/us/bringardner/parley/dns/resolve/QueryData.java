@@ -34,7 +34,7 @@ import us.bringardner.parley.dns.Section;
 /**
  * 
  * Creation date: (10/15/2003 5:40:14 PM)
- * @author: Tony Bringardner
+ * @author Tony Bringardner
  */
 public class QueryData 
 {

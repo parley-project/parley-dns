@@ -69,7 +69,7 @@ import us.bringardner.parley.net.server.PropertiesDomainList;
 /**
  * A DNS Server
  * Creation date: (8/26/2001 5:26:49 AM)
- * @author: Tony Bringardner
+ * @author Tony Bringardner
  */
 public class DnsServer  extends DnsBaseClass implements Runnable
 {

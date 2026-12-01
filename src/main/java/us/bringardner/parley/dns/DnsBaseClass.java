@@ -30,7 +30,7 @@ import us.bringardner.parley.core.BaseObject;
 /**
  * 
  * Creation date: (4/23/2003 9:38:50 AM)
- * @author: Tony Bringardner
+ * @author Tony Bringardner
  * 
  */
 public class DnsBaseClass extends BaseObject {

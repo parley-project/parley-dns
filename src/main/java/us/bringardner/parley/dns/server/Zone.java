@@ -47,7 +47,7 @@ import us.bringardner.parley.files.IRandomAccessStream;
 /**
  * 
  * Creation date: (8/23/01 9:03:07 AM)
- * @author: Tony Bringardner
+ * @author Tony Bringardner
  */
 public class Zone implements DNS {
 

@@ -32,7 +32,7 @@ import java.util.NoSuchElementException;
 /**
  * 
  * Creation date: (10/19/2001 4:22:46 AM)
- * @author: Tony Bringardner
+ * @author Tony Bringardner
  */
 public class ServerIterator implements Iterator<ServerA> 
 {

@@ -33,7 +33,7 @@ import us.bringardner.parley.dns.*;
 /**
  * These threads do recursive resolution and prevent the server from getting backed up.
  * Creation date: (10/15/2003 5:23:16 PM)
- * @author: Tony Bringardner
+ * @author Tony Bringardner
  */
 public class ResolverThread extends us.bringardner.parley.dns.DnsBaseClass implements Runnable 
 {

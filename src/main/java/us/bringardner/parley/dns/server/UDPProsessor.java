@@ -43,7 +43,7 @@ import us.bringardner.parley.dns.resolve.QueryData;
 /**
  * 
  * Creation date: (8/26/2001 10:41:48 AM)
- * @author: Tony Bringardner
+ * @author Tony Bringardner
  */
 public class UDPProsessor extends DnsRequestProcessor implements Runnable
 {

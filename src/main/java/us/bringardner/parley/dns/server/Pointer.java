@@ -28,7 +28,7 @@ package us.bringardner.parley.dns.server;
 /**
  * 
  * Creation date: (10/13/2001 10:03:45 AM)
- * @author: Tony Bringardner
+ * @author Tony Bringardner
  */
 public class Pointer {
 	private String name;

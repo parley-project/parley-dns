@@ -28,7 +28,7 @@ package us.bringardner.parley.dns;
 /**
  * 
  * Creation date: (6/18/2003 10:41:56 AM)
- * @author: Tony Bringardner
+ * @author Tony Bringardner
  */
 public class Label extends DnsBaseClass 
 {

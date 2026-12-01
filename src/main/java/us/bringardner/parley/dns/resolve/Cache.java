@@ -62,7 +62,7 @@ import us.bringardner.parley.dns.Soa;
  * <p>
  * Keys are case-insensitive (RFC 4343).
  * 
- * @author: Tony Bringardner
+ * @author Tony Bringardner
  */
 public class Cache extends DnsBaseClass
 {

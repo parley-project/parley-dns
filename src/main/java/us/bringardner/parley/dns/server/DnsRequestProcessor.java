@@ -32,7 +32,7 @@ import us.bringardner.parley.dns.resolve.QueryData;
 /**
  * 
  * Creation date: (8/26/2001 7:01:49 AM)
- * @author: Tony Bringardner
+ * @author Tony Bringardner
  */
 public abstract class DnsRequestProcessor  extends DnsBaseClass implements DNS
 {

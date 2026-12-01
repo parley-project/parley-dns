@@ -77,7 +77,7 @@ import us.bringardner.parley.net.nio.NioServer;
  * loop in its own thread; parley.dns.tcpProcCount is now the number of reactor threads.
  * 
  * Creation date: (8/26/2001 10:41:48 AM)
- * @author: Tony Bringardner
+ * @author Tony Bringardner
  */
 public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 
