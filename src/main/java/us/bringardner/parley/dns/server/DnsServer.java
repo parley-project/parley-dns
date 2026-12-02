@@ -621,8 +621,16 @@ public class DnsServer  extends DnsBaseClass implements Runnable
 
 	/** A duration property in whole seconds (rounded up), for settings DNS keeps in seconds, or def (seconds) */
 	int durationSecondsProperty(String name, int def) throws IOException {
-		long ms = durationProperty(name, (int) Math.min(Integer.MAX_VALUE, def * 1000L));
-		return (int) Math.min(Integer.MAX_VALUE, (ms + 999) / 1000);
+		String tmp = stringProperty(name);
+		if( tmp == null ) {
+			return def;
+		}
+		try {
+			//  a number alone is seconds, as in 1.x; 5m and 300 are the same
+			return (int) Math.min(Integer.MAX_VALUE, us.bringardner.parley.core.util.Durations.parse(tmp, java.util.concurrent.TimeUnit.SECONDS));
+		} catch(IllegalArgumentException ex) {
+			throw new IOException("Invalid duration for "+name+": "+ex.getMessage());
+		}
 	}
 
 	int intProperty(String name, int def) throws IOException {

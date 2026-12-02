@@ -2,6 +2,12 @@
 
 ## parley-dns 2.0.0 (unreleased)
 
+### Changed (2026-12-02: a number alone in the settings DNS keeps in seconds)
+
+- **`maxNegativeTtl`, `tsigFudge` and `dnssecValidity` read a number alone as seconds**, as 1.x did, so `10800` is 3
+  hours again (it was read as 10800 ms, which is 11 seconds). A unit is still read as written (`3h`, `5m`, `14d`). Every
+  other time here is milliseconds when it has no unit.
+
 ### Changed (2026-11-29: the root servers come with the resolver)
 
 - **The resolver starts from IANA's root server list, which is in the jar** (`root.hints` beside `Resolver`). Until now

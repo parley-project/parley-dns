@@ -328,7 +328,7 @@ WantedBy=multi-user.target
 
 ## Configuration properties
 
-Set them in the properties file (`parley.dns.configFile`, see below) or with `-D` on the command line; `-D` wins. Every parley-dns property starts with `parley.dns.`. Times are durations: a whole number with `ms`, `s`, `m`, `h` or `d` (`5s`, `3h`); a number alone is milliseconds, so write DNS times in seconds with `s`.
+Set them in the properties file (`parley.dns.configFile`, see below) or with `-D` on the command line; `-D` wins. Every parley-dns property starts with `parley.dns.`. Times are durations: a whole number with `ms`, `s`, `m`, `h` or `d` (`5s`, `3h`); a number alone is milliseconds, except for the three DNS keeps in seconds (`maxNegativeTtl`, `tsigFudge`, `dnssecValidity`), where a number alone is seconds as in 1.x. `10800` and `3h` are the same there.
 
 A bind address of `localhost` means this host's own name (its network address), not the loopback interface, so the server is reachable from the network; a warning is logged. Use `127.0.0.1` to listen on loopback only.
 

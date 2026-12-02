@@ -115,6 +115,28 @@ public class TestServerConfig {
 		}
 	}
 
+	/** The settings DNS keeps in seconds read a number alone as seconds, as 1.x did, and a unit as written. */
+	@Test
+	public void secondsSettingsTakeANumberAloneAsSeconds() throws Exception {
+		long saved = us.bringardner.parley.dns.resolve.Cache.getMaxNegativeTtl();
+		try {
+			withServer(props(DnsServer.PROP_TSIG_FUDGE, "120", DnsServer.PROP_DNSSEC_VALIDITY, "86400",
+					"parley.dns.maxNegativeTtl", "10800"), s -> {
+				assertEquals(120, s.getTsigFudge());
+				assertEquals(86400, s.getDnssecValidity());
+				assertEquals(10800, us.bringardner.parley.dns.resolve.Cache.getMaxNegativeTtl());
+			});
+			withServer(props(DnsServer.PROP_TSIG_FUDGE, "5m", DnsServer.PROP_DNSSEC_VALIDITY, "2d",
+					"parley.dns.maxNegativeTtl", "3h"), s -> {
+				assertEquals(300, s.getTsigFudge());
+				assertEquals(172800, s.getDnssecValidity());
+				assertEquals(10800, us.bringardner.parley.dns.resolve.Cache.getMaxNegativeTtl());
+			});
+		} finally {
+			us.bringardner.parley.dns.resolve.Cache.setMaxNegativeTtl(saved);
+		}
+	}
+
 	private static Map<String,String> props(String ... kv) {
 		Map<String,String> m = new HashMap<String,String>();
 		for(int i=0; i< kv.length; i+=2 ) {

@@ -503,7 +503,8 @@ public class Resolver  extends DnsBaseClass
 
 		if( (tmp=prop.getProperty(PROP_MAX_NEGATIVE_TTL)) != null ) {
 			try {
-				Cache.setMaxNegativeTtl(us.bringardner.parley.core.util.Durations.parse(tmp) / 1000L);
+				//  a TTL is in seconds, so a number alone is seconds (as in 1.x); 3h and 10800 are the same
+				Cache.setMaxNegativeTtl(us.bringardner.parley.core.util.Durations.parse(tmp, java.util.concurrent.TimeUnit.SECONDS));
 			} catch(Exception ex) {
 				new Resolver().logError("Error setting "+PROP_MAX_NEGATIVE_TTL,ex);
 			}
