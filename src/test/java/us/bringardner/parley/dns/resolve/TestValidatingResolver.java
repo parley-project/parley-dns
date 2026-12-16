@@ -107,7 +107,7 @@ public class TestValidatingResolver {
 		Resolver.reset();
 		Resolver.getCache().clear();
 		UDPProsessor.getSock().close();
-		TCPProsessor.getServerSocket().close();
+		TCPProsessor.closeListener();
 	}
 
 	@BeforeEach

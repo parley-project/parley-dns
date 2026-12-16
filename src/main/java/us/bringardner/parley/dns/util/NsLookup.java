@@ -25,6 +25,7 @@
  */
 package us.bringardner.parley.dns.util;
 
+import us.bringardner.parley.dns.DnsTcp;
 import us.bringardner.parley.dns.DnsTransport;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -1406,13 +1407,10 @@ public class NsLookup extends Utility {
 	}
 
 	private static Message tcpExchange(Message q, int id, byte [] data, InetAddress server, int ms) throws IOException {
-		try(Socket sock = new Socket()) {
-			sock.connect(new InetSocketAddress(server, port), ms);
-			sock.setSoTimeout(ms);
-			OutputStream os = sock.getOutputStream();
-			os.write(DnsTransport.frame(data));
-			os.flush();
-			byte [] resp = DnsTransport.readFramed(sock, System.currentTimeMillis()+ms);
+		long end = System.currentTimeMillis()+ms;
+		try(DnsTcp tcp = DnsTcp.open(new InetSocketAddress(server, port), end)) {
+			tcp.send(data);
+			byte [] resp = tcp.read(end);
 			Message m;
 			try {
 				m = new Message(new ByteBuffer(resp));

@@ -28,36 +28,27 @@ package us.bringardner.parley.dns.server;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.net.SocketAddress;
-import java.nio.channels.ServerSocketChannel;
-import java.nio.channels.SocketChannel;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
-import us.bringardner.parley.core.NamedThreadFactory;
+import us.bringardner.parley.core.hub.HubConnection;
+import us.bringardner.parley.core.hub.HubFrame;
+import us.bringardner.parley.core.hub.HubProcessor;
 import us.bringardner.parley.dns.ByteBuffer;
 import us.bringardner.parley.dns.DnsFormatException;
+import us.bringardner.parley.dns.DnsTransport;
 import us.bringardner.parley.dns.Message;
 import us.bringardner.parley.dns.Tsig;
 import us.bringardner.parley.dns.Utility;
 import us.bringardner.parley.dns.resolve.QueryData;
-import us.bringardner.parley.io.IoUtils;
-import us.bringardner.parley.net.nio.INioConnection;
-import us.bringardner.parley.net.nio.INioHandler;
-import us.bringardner.parley.net.nio.LengthFieldFrameDecoder;
-import us.bringardner.parley.net.nio.NioServer;
+import us.bringardner.parley.net.server.ParleyServer;
+import us.bringardner.parley.net.server.ParleySession;
 
 /**
- * DNS over TCP (RFC 1035 4.2.2, RFC 7766), served by parley-net's {@link NioServer}.
+ * DNS over TCP (RFC 1035 4.2.2, RFC 7766), served by a parley-net {@link ParleyServer}, so nothing here knows how
+ * connections are made: they come from a hub, one {@link HubConnection} each.
  * <p>
- * The framework accepts connections, reads them without a thread per connection,
- * splits the input into messages (a {@link LengthFieldFrameDecoder} with the 2 byte
- * length) and applies the limits:
+ * The server applies the limits:
  * <ul>
  * <li>at most maxConnections connections; one more is closed at once (the client
  *     can retry) rather than queued behind idle ones;</li>
@@ -68,13 +59,13 @@ import us.bringardner.parley.net.nio.NioServer;
  *     #78): a client that sends a byte now and then is never idle, but it can no
  *     longer hold a slot that way.</li>
  * </ul>
- * Each connection has a {@link Connection} handler. Its messages are answered one at a
- * time, in order, on a pool of handler threads (recursion, UPDATE and zone transfers
- * may take a while), never on the threads that read the sockets.
+ * Each connection has a {@link Connection} processor. Its messages arrive one at a time, in order, and are answered
+ * in that order (recursion, UPDATE and zone transfers may take a while).
  * <p>
- * The static methods are the API DnsServer and the tests used before (initTCPProsessor,
- * getServerSocket, shutdownConnections...). One TCPProsessor runs the server's accept
- * loop in its own thread; parley.dns.tcpProcCount is now the number of reactor threads.
+ * The static methods are the API DnsServer and the tests use (initTCPProsessor, getLocalPort, shutdownConnections...).
+ * {@link #initTCPProsessor} opens the port, so a port that can't be used is an error there; the first TCPProsessor that is run
+ * gives the server the DnsServer it answers for. The tcpTimeout setting and the number of reactor threads
+ * (parley.dns.tcpProcCount) no longer have a meaning: the hub decides how it reads connections.
  * 
  * Creation date: (8/26/2001 10:41:48 AM)
  * @author Tony Bringardner
@@ -83,21 +74,23 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 
 	/** Default idle timeout (ms). RFC 7766 6.2.3: seconds, not the 2 minutes of RFC 1035. */
 	public static final int DEFAULT_IDLE_TIMEOUT = 10_000;
+
 	/** Default maximum number of connections served at once. */
 	public static final int DEFAULT_MAX_CONNECTIONS = 64;
+
 	/** Default maximum number of connections from one client address (round 5 #72). */
 	public static final int DEFAULT_MAX_CONNECTIONS_PER_CLIENT = 8;
+
 	/** Largest message a 16 bit TCP length prefix can describe. */
 	static final int MAX_TCP_MESSAGE = 0xFFFF;
+
 	/** Bytes queued for one client before a sender (e.g. a zone transfer) waits for it to read. */
 	static final int MAX_PENDING_WRITE = 256*1024;
 
 	//  The server of the last initTCPProsessor (null after shutdownConnections)
 	private static volatile TcpServer nio;
-	//  The listening channel, bound by initTCPProsessor
-	private static volatile ServerSocketChannel channel;
-	//  Runs the handlers
-	private static volatile ThreadPoolExecutor connectionPool;
+	//  The DnsServer the connections are answered for: set by the first TCPProsessor that runs
+	private static volatile DnsServer answering;
 	private static volatile int idleTimeout = DEFAULT_IDLE_TIMEOUT;
 	private static final AtomicLong rejected = new AtomicLong();
 
@@ -112,10 +105,16 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 		server   = svr;
 	}
 
-	/** The shared TCP listen socket (null before initTCPProsessor). */
-	public static ServerSocket getServerSocket() {
-		ServerSocketChannel ch = channel;
-		return ch == null ? null : ch.socket();
+	/** @return the port the server listens on (0 for a port the system chose is the port it got), -1 if it isn't open */
+	public static int getLocalPort() {
+		TcpServer s = nio;
+		return s == null ? -1 : s.getLocalPort();
+	}
+
+	/** @return the address the server is bound to, null if it isn't open or is bound to every address */
+	public static InetAddress getBindAddress() {
+		TcpServer s = nio;
+		return s == null ? null : s.getBindAddr();
 	}
 
 	public static void initTCPProsessor(int bindPort,int backlog,InetAddress bindAddress, int timeout) throws IOException {
@@ -134,17 +133,16 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 	}
 
 	/**
-	 * Bind the TCP port. The server runs once a TCPProsessor is run.
+	 * Open the TCP port: the server is running when this returns.
 	 *
-	 * @param timeout not used any more (the accept timeout of the blocking acceptors);
-	 *  kept as the listen socket's SO_TIMEOUT so it can still be read back
+	 * @param timeout not used (it was the accept timeout of the blocking acceptors)
 	 * @param maxConnections most connections served at once
 	 * @param idleTimeoutMs a connection with no traffic for this long is closed, and
 	 *  a message that has started must be complete within it
 	 * @param maxPerClient most connections from one client address, 0 for no limit
-	 * @param reactors threads reading and writing the connections
-	 * @param settings the object whose settings the TCP server reads (parley.dns.tcp.*): the DNS
-	 *  server, so its configuration; null for the system properties
+	 * @param reactors not used (the hub decides how it reads connections)
+	 * @param settings not used
+	 * @throws IOException if the port can't be opened
 	 * @since 2.0.0
 	 */
 	public synchronized static void initTCPProsessor(int bindPort,int backlog,InetAddress bindAddress, int timeout,
@@ -153,47 +151,39 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 		//  A previous server (re-initialization) is shut down first
 		shutdownConnections(1000);
 
-		ServerSocketChannel ch = ServerSocketChannel.open();
-		try {
-			ch.bind(new InetSocketAddress(bindAddress, bindPort), backlog);
-			if( timeout > 0 ) {
-				ch.socket().setSoTimeout(timeout);
-			}
-		} catch(IOException | RuntimeException ex) {
-			IoUtils.closeQuietly(ch);
-			throw ex;
-		}
 		idleTimeout = idleTimeoutMs > 0 ? idleTimeoutMs : DEFAULT_IDLE_TIMEOUT;
 		int max = maxConnections > 0 ? maxConnections : DEFAULT_MAX_CONNECTIONS;
-
-		//  Admission is limited by the server, so there are never more than max
-		//  connections with work queued.
-		ThreadPoolExecutor pool = new ThreadPoolExecutor(max, max, 30, TimeUnit.SECONDS,
-				new LinkedBlockingQueue<Runnable>(), NamedThreadFactory.numbered("TCPConn"));
-		pool.allowCoreThreadTimeOut(true);
-
 		TcpServer s = new TcpServer();
-		s.setServerChannel(ch);
-		s.setHandlerExecutor(pool);
-		s.setReactorCount(Math.max(1, reactors));
+		s.setPort(bindPort);
+		s.setBindAddr(bindAddress);
+		s.setBacklog(backlog);
 		s.setMaxConnections(max);
 		s.setMaxConnectionsPerClient(Math.max(0, maxPerClient));
 		s.setMaxIdleTime(idleTimeout);
-		s.setFrameTimeout(idleTimeout);
 		s.setTcpNoDelay(true);
-		s.setMaxInputBuffer(4*(MAX_TCP_MESSAGE+2));
-		s.setDecoderFactory(() -> new LengthFieldFrameDecoder(2, MAX_TCP_MESSAGE, true));
 		s.setServerBusyMessage(null);
-
-		channel = ch;
-		connectionPool = pool;
+		s.setProcessorFactory(TCPProsessor::newConnection);
+		try {
+			s.startAndWait(10000);
+		} catch(Exception ex) {
+			s.stop();
+			throw ex instanceof IOException ? (IOException) ex : new IOException(ex.getMessage(), ex);
+		}
+		Throwable failure = s.getStartupError();
+		if( failure != null || !s.isRunning() ) {
+			s.stop();
+			if( failure instanceof IOException ) {
+				throw (IOException) failure;
+			}
+			throw new IOException("Can't open the TCP port "+bindPort+(failure == null ? "" : ": "+failure), failure);
+		}
 		nio = s;
 	}
 
 	/** Number of TCP connections being served now. */
 	public static int getActiveConnections() {
 		TcpServer s = nio;
-		return s == null ? 0 : s.getActiveConnections();
+		return s == null ? 0 : s.getConnectionCount();
 	}
 
 	/** Connections closed at once because maxConnections (or maxConnectionsPerClient) were already open. */
@@ -212,42 +202,23 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 	}
 
 	/**
-	 * Stop accepting connections, close every open one and stop the handler threads.
+	 * Stop accepting connections, close every open one and stop the server.
 	 * @return true if everything stopped within ms
 	 */
 	public static boolean shutdownConnections(long ms) {
-		long deadline = System.currentTimeMillis()+Math.max(1, ms);
 		TcpServer s = nio;
-		ThreadPoolExecutor pool = connectionPool;
-		ServerSocketChannel ch = channel;
 		nio = null;
-		connectionPool = null;
-		channel = null;
-		boolean ret = true;
-		if( s != null ) {
-			s.stop();
-			//  The server closes the channel when it stops; it may never have run
-			IoUtils.closeQuietly(ch);
-			try {
-				while( s.isRunning() && System.currentTimeMillis() < deadline ) {
-					Thread.sleep(5);
-				}
-			} catch(InterruptedException ex) {
-				Thread.currentThread().interrupt();
-				return false;
-			}
-			ret = !s.isRunning();
+		answering = null;
+		if( s == null ) {
+			return true;
 		}
-		if( pool != null ) {
-			pool.shutdownNow();
-			try {
-				ret &= pool.awaitTermination(Math.max(1, deadline-System.currentTimeMillis()), TimeUnit.MILLISECONDS);
-			} catch(InterruptedException ex) {
-				Thread.currentThread().interrupt();
-				return false;
-			}
+		try {
+			s.stop(Math.max(1, ms), false);
+		} catch(InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			return false;
 		}
-		return ret;
+		return !s.isRunning();
 	}
 
 	/**
@@ -259,12 +230,11 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 		if( s != null ) {
 			s.stop();
 		}
-		IoUtils.closeQuietly(channel);
 	}
 
 	/**
-	 * Run the server initTCPProsessor made, until it is stopped. Only one TCPProsessor
-	 * runs a given server; another one returns at once.
+	 * The first TCPProsessor that is run gives the server the DnsServer it answers for and returns: the hub's threads
+	 * do the work. Another one returns at once.
 	 **/
 	public void run ()
 	{
@@ -278,14 +248,8 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 			setState("Not needed, the server runs in another TCPProsessor");
 			return;
 		}
-		final DnsServer dns = server;
-		s.setHandlerFactory(() -> new Connection(dns));
-		setState("Running Enter");
-		try {
-			s.run();
-		} finally {
-			setState("Running Exit");
-		}
+		answering = server;
+		setState("Running");
 	}
 
 	/** Acceptors never answer queries themselves (see Connection). */
@@ -304,8 +268,9 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 		out.flush();
 	}
 
-	/** The NIO server: counts rejected connections and sends them nothing. */
-	static final class TcpServer extends NioServer {
+	/** The server: counts rejected connections and sends them nothing. */
+	static final class TcpServer extends ParleyServer {
+
 		private final AtomicBoolean claimed = new AtomicBoolean();
 
 		TcpServer() {
@@ -318,56 +283,116 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 		}
 
 		@Override
-		protected void rejectBusy(SocketChannel sc) {
-			//  No busy message on the DNS port: the connection is just closed
-			rejected.incrementAndGet();
+		protected Admission admit(InetAddress client, Object remote) {
+			Admission ret = super.admit(client, remote);
+			if( ret != Admission.ADMITTED ) {
+				//  No busy message on the DNS port: the connection is just closed
+				rejected.incrementAndGet();
+			}
+			return ret;
+		}
+
+		@Override
+		public byte[] getBusyReply(us.bringardner.parley.core.hub.HubListener listener) {
+			return new byte[0];
+		}
+	}
+
+	private static HubProcessor newConnection(HubConnection connection, ParleySession session) {
+		DnsServer dns = answering;
+		Connection ret = new Connection(dns, connection);
+		connection.setDecoder(ret.watch);
+		return ret;
+	}
+
+	/**
+	 * Splits the input into DNS messages (the two byte length first) and watches how long a message that has started
+	 * takes to arrive.
+	 */
+	private static final class FrameWatch implements us.bringardner.parley.core.hub.HubDecoder {
+		private final HubConnection connection;
+		private volatile long partialSince;
+
+		FrameWatch(HubConnection connection) {
+			this.connection = connection;
+		}
+
+		@Override
+		public HubFrame decode(byte[] data, int length) {
+			HubFrame frame = DnsTransport.decodeFramed(data, length);
+			long now = System.currentTimeMillis();
+			if( frame != null ) {
+				//  the rest of the input, if any, is the start of the next message
+				partialSince = length > frame.getConsumed() ? now : 0;
+			} else if( partialSince == 0 && length > 0 ) {
+				partialSince = now;
+			}
+			long since = partialSince;
+			if( since != 0 ) {
+				connection.setDeadline(since+idleTimeout);
+			} else {
+				connection.setDeadline(0);
+			}
+			return frame;
+		}
+
+		boolean isLate() {
+			long since = partialSince;
+			return since != 0 && System.currentTimeMillis() >= since+idleTimeout-50;
 		}
 	}
 
 	/**
-	 * Serves one TCP connection: its messages arrive one at a time, in order, on a
-	 * handler thread.
+	 * Serves one TCP connection: its messages arrive one at a time, in order.
 	 */
-	static final class Connection extends DnsRequestProcessor implements INioHandler {
-		private volatile INioConnection conn;
-		private volatile InetAddress client;
+	static final class Connection extends DnsRequestProcessor implements HubProcessor {
+
+		private final HubConnection conn;
+		private final FrameWatch watch;
+		private final InetAddress client;
 		//  Set after a malformed message: frames already read are not processed
 		private volatile boolean closing;
-		//  When a request was last answered: the reactor's idle check only sees socket I/O
-		private volatile long lastActivity = System.currentTimeMillis();
 
-		Connection(DnsServer svr) {
+		Connection(DnsServer svr, HubConnection conn) {
 			this.server = svr;
+			this.conn = conn;
+			this.watch = new FrameWatch(conn);
+			InetAddress a = null;
+			try {
+				a = InetAddress.getByName(conn.getRemoteHost());
+			} catch(IOException ex) {
+				// no address
+			}
+			this.client = a;
 		}
 
 		@Override
-		public void onConnect(INioConnection connection) {
-			conn = connection;
-			SocketAddress a = connection.getRemoteAddress();
-			client = a instanceof InetSocketAddress ? ((InetSocketAddress)a).getAddress() : null;
+		public void onConnect(HubConnection connection) {
 			if( DnsServer.isDebug() ) {
 				log(() -> "New TCP Connection from "+client);
 			}
 			setState("Connected", client);
+			if( server == null ) {
+				//  no DnsServer to answer for yet
+				connection.close();
+			}
 		}
 
 		@Override
-		public void onMessage(INioConnection connection, java.nio.ByteBuffer frame) {
-			conn = connection;
+		public void onMessage(HubConnection connection, Object message) {
 			if( closing ) {
 				return;
 			}
-			if( DnsServer.isShutdown() ) {
+			if( DnsServer.isShutdown() || server == null ) {
 				connection.close();
 				return;
 			}
-			if( frame.remaining() < 12 ) {
+			byte [] data = (byte[]) message;
+			if( data.length < 12 ) {
 				//  Smaller than a DNS header: framing is broken
 				connection.close();
 				return;
 			}
-			byte [] data = new byte[frame.remaining()];
-			frame.get(data);
 			ByteBuffer buf = new ByteBuffer(data);
 			try {
 				if ( debug ) {
@@ -377,7 +402,6 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 				QueryData query = new QueryData(client,-1,msg);
 				query.setWire(data);
 				process(query);
-				lastActivity = System.currentTimeMillis();
 			} catch(DnsFormatException ex) {
 				// Malformed message: answer FORMERR and drop the connection
 				// (framing can't be trusted after a bad message).
@@ -402,42 +426,24 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 			}
 		}
 
-		/**
-		 * The idle check only sees socket I/O, so it may fire while a slow request
-		 * (recursion, an UPDATE, a zone transfer) is being answered; this call then runs
-		 * just after the answer was queued, before it is sent. Close only if the
-		 * connection really has been idle; if not, look again when it could be (the
-		 * reactor doesn't call onIdle again until the next read or write).
-		 */
+		/** A message that started to arrive did not finish within the idle time: the slot is not held for it */
 		@Override
-		public void onIdle(INioConnection connection) {
-			checkIdle(connection);
-		}
-
-		@Override
-		public void onDeadline(INioConnection connection) {
-			checkIdle(connection);
-		}
-
-		private void checkIdle(INioConnection connection) {
-			long last = Math.max(lastActivity, Math.max(connection.getLastReadTime(), connection.getLastWriteTime()));
-			long left = idleTimeout-(System.currentTimeMillis()-last);
-			if( left <= 0 ) {
+		public void onDeadline(HubConnection connection) {
+			if( watch.isLate() ) {
+				log(() -> "TCP client "+client+" did not finish a message in time, closing");
 				connection.close();
-			} else {
-				connection.setDeadline(left);
 			}
 		}
 
 		@Override
-		public void onError(INioConnection connection, Throwable error) {
+		public void onError(HubConnection connection, Throwable error) {
 			if( DnsServer.isDebug() ) {
 				log("TCP connection from "+client+" failed", error);
 			}
 		}
 
 		@Override
-		public void onClose(INioConnection connection) {
+		public void onClose(HubConnection connection) {
 			setState("Closed", client);
 		}
 
@@ -471,26 +477,21 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 		 * @return true if the message was queued
 		 */
 		private boolean write(byte [] wire) {
-			INioConnection c = conn;
-			if( c == null ) {
-				return false;
-			}
-			lastActivity = System.currentTimeMillis();
+			HubConnection c = conn;
 			try {
-				c.write(LengthFieldFrameDecoder.frame(wire, 2));
+				c.write(DnsTransport.frame(wire));
 			} catch(IOException ex) {
 				//  closed by the client, the idle timeout or shutdown
 				return false;
 			}
-			long pending = c.getPendingWriteBytes();
+			long pending = c.getPendingBytes();
 			long since = System.currentTimeMillis();
 			try {
 				while( pending > MAX_PENDING_WRITE && c.isOpen() ) {
 					Thread.sleep(2);
-					long now = c.getPendingWriteBytes();
+					long now = c.getPendingBytes();
 					if( now < pending ) {
 						since = System.currentTimeMillis();
-						lastActivity = since;
 					} else if( System.currentTimeMillis()-since > idleTimeout ) {
 						log(() -> "TCP client "+client+" stopped reading, closing");
 						c.close();

@@ -138,7 +138,7 @@ public class TestNsUpdate {
 		NsUpdate.setErr(System.err);
 		NsUpdate.setInteractive(null);
 		UDPProsessor.getSock().close();
-		TCPProsessor.getServerSocket().close();
+		TCPProsessor.closeListener();
 		sink.close();
 		delete(dir);
 	}

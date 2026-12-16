@@ -53,6 +53,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import us.bringardner.parley.dns.ByteBuffer;
+import us.bringardner.parley.dns.DnsTcp;
 import us.bringardner.parley.dns.DnsTransport;
 import us.bringardner.parley.dns.Message;
 import us.bringardner.parley.dns.Mx;
@@ -1962,25 +1963,17 @@ public class NsUpdate extends Utility {
 		InetAddress local = server.getAddress() instanceof Inet6Address ? localAddr6 : localAddr4;
 		int localPort = server.getAddress() instanceof Inet6Address ? localPort6 : localPort4;
 		int ms = (int)Math.min(1000L*timeout, Integer.MAX_VALUE);
-		try(Socket sock = new Socket()) {
-			if( local != null ) {
-				sock.bind(new InetSocketAddress(local, localPort));
-			}
-			try {
-				sock.connect(server, ms);
-			} catch(ConnectException ex) {
-				//  (as nsupdate reports a refused TCP connection)
-				throw new CommunicationsError("operation canceled");
-			}
-			sock.setSoTimeout(ms);
-			OutputStream os = sock.getOutputStream();
-			os.write(DnsTransport.frame(data));
-			os.flush();
-			return DnsTransport.readFramed(sock, System.currentTimeMillis()+ms);
+		long end = System.currentTimeMillis()+ms;
+		try(DnsTcp tcp = DnsTcp.open(server, end, local == null ? null : local.getHostAddress(), local == null ? 0 : localPort)) {
+			tcp.send(data);
+			return tcp.read(end);
 		} catch(SocketTimeoutException ex) {
 			throw new CommunicationsError("timed out");
 		} catch(CommunicationsError ex) {
 			throw ex;
+		} catch(java.net.ConnectException ex) {
+			//  (as nsupdate reports a refused TCP connection)
+			throw new CommunicationsError("operation canceled");
 		} catch(IOException | RuntimeException ex) {
 			throw new CommunicationsError("operation canceled");
 		}

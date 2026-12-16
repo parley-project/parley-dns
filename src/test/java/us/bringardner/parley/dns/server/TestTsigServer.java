@@ -116,7 +116,7 @@ public class TestTsigServer {
 	@AfterAll
 	public static void stop() throws Exception {
 		UDPProsessor.getSock().close();
-		TCPProsessor.getServerSocket().close();
+		TCPProsessor.closeListener();
 		udp.join(3000);
 		tcp.join(3000);
 	}

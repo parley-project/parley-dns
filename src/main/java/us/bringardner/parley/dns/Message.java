@@ -914,23 +914,13 @@ TC              TrunCation - specifies that this message was truncated
 			try {
 
 				byte [] resp = null;
-				Socket sock = new Socket();
-				try {
-					sock.connect(new java.net.InetSocketAddress(svr,port), DnsTransport.remaining(end));
-					sock.setTcpNoDelay(true);
-					OutputStream out = sock.getOutputStream();
-
+				try (DnsTcp tcp = DnsTcp.open(new java.net.InetSocketAddress(svr,port), end)) {
 					//  One write (length and message): avoids a small first segment
-					sock.setSoTimeout(DnsTransport.remaining(end));
-					out.write(DnsTransport.frame(data));
-					out.flush();
+					tcp.send(data);
 
 					//  Separate buffer: the old code overwrote 'data' with the
 					//  response, so a retry re-sent the previous response.
-					resp = DnsTransport.readFramed(sock, end);
-
-				}finally {
-					sock.close();
+					resp = tcp.read(end);
 				}
 
 				Message ret = null;

@@ -115,7 +115,7 @@ public class TestNsLookupOffline {
 		NsLookup.setErr(System.err);
 		NsLookup.setInteractive(null);
 		UDPProsessor.getSock().close();
-		TCPProsessor.getServerSocket().close();
+		TCPProsessor.closeListener();
 	}
 
 	static class Result {

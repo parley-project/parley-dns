@@ -1,14 +1,14 @@
 package us.bringardner.parley.dns;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.Arrays;
 import java.util.function.Predicate;
+
+import us.bringardner.parley.core.hub.HubFrame;
 
 /**
  * The parts of sending a DNS message that every client here needs: TCP framing (RFC 1035 section
@@ -32,21 +32,18 @@ public final class DnsTransport {
 	}
 
 	/**
-	 * Read one length-prefixed message from a connection, giving up at {@code end}: the socket
-	 * timeout is set to the time left before every read, so the whole read is bounded and a server
-	 * sending a byte now and then can't hold the caller.
-	 *
-	 * @param end the time (ms since the epoch) to give up
-	 * @throws SocketTimeoutException if {@code end} passes
-	 * @throws IOException at end of stream before the whole message
+	 * Takes one length-prefixed message off the front of some input (a hub decoder).
+	 * @return the message (a byte array) and the number of bytes it took, or null if the whole message is not here yet
 	 */
-	public static byte[] readFramed(Socket sock, long end) throws IOException {
-		InputStream in = sock.getInputStream();
-		byte[] size = new byte[2];
-		readFully(sock, in, size, end);
-		byte[] message = new byte[((size[0] & 0xff) << 8) | (size[1] & 0xff)];
-		readFully(sock, in, message, end);
-		return message;
+	public static HubFrame decodeFramed(byte[] data, int length) {
+		if (length < 2) {
+			return null;
+		}
+		int size = ((data[0] & 0xff) << 8) | (data[1] & 0xff);
+		if (length < 2 + size) {
+			return null;
+		}
+		return new HubFrame(Arrays.copyOfRange(data, 2, 2 + size), 2 + size);
 	}
 
 	/** The ms left until {@code end}, at least 1 (a socket timeout of 0 would mean forever). */
@@ -56,18 +53,6 @@ public final class DnsTransport {
 			throw new SocketTimeoutException("Deadline passed");
 		}
 		return (int) Math.min(Integer.MAX_VALUE, left);
-	}
-
-	private static void readFully(Socket sock, InputStream in, byte[] ba, long end) throws IOException {
-		int pos = 0;
-		while (pos < ba.length) {
-			sock.setSoTimeout(remaining(end));
-			int cnt = in.read(ba, pos, ba.length - pos);
-			if (cnt == -1) {
-				throw new IOException("Unexpected EOF reading a DNS message");
-			}
-			pos += cnt;
-		}
 	}
 
 	/**

@@ -110,7 +110,7 @@ public class TestTcpConnections {
 		Listener(int maxConnections, int idleTimeoutMs, int maxPerClient) throws IOException {
 			TCPProsessor.initTCPProsessor(0, 10, InetAddress.getLoopbackAddress(), 200, maxConnections, idleTimeoutMs,
 					maxPerClient, 1);
-			port = TCPProsessor.getServerSocket().getLocalPort();
+			port = TCPProsessor.getLocalPort();
 			acceptor = new Thread(new TCPProsessor(server,0),"TestTCPAcceptor");
 			acceptor.setDaemon(true);
 			acceptor.start();
@@ -119,7 +119,7 @@ public class TestTcpConnections {
 		@Override
 		public void close() throws Exception {
 			DnsServer.setShutdown(true);
-			TCPProsessor.getServerSocket().close();
+			TCPProsessor.closeListener();
 			assertTrue(TCPProsessor.shutdownConnections(5000));
 			acceptor.join(5000);
 			DnsServer.setShutdown(false);
@@ -473,6 +473,6 @@ public class TestTcpConnections {
 		} finally {
 			l.close();
 		}
-		assertEquals(null, TCPProsessor.getServerSocket());
+		assertEquals(-1, TCPProsessor.getLocalPort());
 	}
 }

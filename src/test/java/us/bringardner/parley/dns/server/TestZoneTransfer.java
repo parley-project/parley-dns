@@ -279,7 +279,7 @@ public class TestZoneTransfer {
 			}
 			assertEquals(11, all.size());
 		} finally {
-			TCPProsessor.getServerSocket().close();
+			TCPProsessor.closeListener();
 			t.join(3000);
 		}
 	}

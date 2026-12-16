@@ -10,6 +10,7 @@ import java.util.List;
 import us.bringardner.parley.dns.ByteBuffer;
 import us.bringardner.parley.dns.DNS;
 import us.bringardner.parley.dns.DnsBaseClass;
+import us.bringardner.parley.dns.DnsTcp;
 import us.bringardner.parley.dns.DnsTransport;
 import us.bringardner.parley.dns.Message;
 import us.bringardner.parley.dns.RR;
@@ -79,7 +80,7 @@ public class ZoneTransferClient extends DnsBaseClass {
 	 */
 	public int fetchSerial(String zone) throws IOException {
 		long end = System.currentTimeMillis()+timeout;
-		try(Socket sock = connect(end)) {
+		try(DnsTcp sock = connect(end)) {
 			Tsig.Session tsig = send(sock, zone, DNS.SOA);
 			Message m = receive(sock, tsig, end, zone, DNS.SOA);
 			Soa soa = null;
@@ -102,7 +103,7 @@ public class ZoneTransferClient extends DnsBaseClass {
 	 */
 	public Transfer transfer(String zone) throws IOException {
 		long end = System.currentTimeMillis()+timeout;
-		try(Socket sock = connect(end)) {
+		try(DnsTcp sock = connect(end)) {
 			Tsig.Session tsig = send(sock, zone, DNS.AXFR);
 			Soa first = null;
 			List<RR> records = new ArrayList<RR>();
@@ -136,22 +137,11 @@ public class ZoneTransferClient extends DnsBaseClass {
 		}
 	}
 
-	private Socket connect(long end) throws IOException {
-		Socket sock = new Socket();
-		try {
-			sock.connect(primary, DnsTransport.remaining(end));
-			return sock;
-		} catch(IOException | RuntimeException e) {
-			try {
-				sock.close();
-			} catch(IOException ignore) {
-				//  the original failure is the news
-			}
-			throw e;
-		}
+	private DnsTcp connect(long end) throws IOException {
+		return DnsTcp.open(primary, end);
 	}
 
-	private Tsig.Session send(Socket sock, String zone, int type) throws IOException {
+	private Tsig.Session send(DnsTcp sock, String zone, int type) throws IOException {
 		Message m = new Message();
 		m.setID(random.nextInt(0x10000));
 		m.getHeader().setRD(false);
@@ -162,13 +152,12 @@ public class ZoneTransferClient extends DnsBaseClass {
 			tsig = Tsig.Session.client(key, fudge);
 			data = tsig.signRequest(data);
 		}
-		sock.getOutputStream().write(DnsTransport.frame(data));
-		sock.getOutputStream().flush();
+		sock.send(data);
 		return tsig;
 	}
 
-	private Message receive(Socket sock, Tsig.Session tsig, long end, String zone, int type) throws IOException {
-		byte [] wire = DnsTransport.readFramed(sock, end);
+	private Message receive(DnsTcp sock, Tsig.Session tsig, long end, String zone, int type) throws IOException {
+		byte [] wire = sock.read(end);
 		Message m;
 		try {
 			m = new Message(new ByteBuffer(wire));

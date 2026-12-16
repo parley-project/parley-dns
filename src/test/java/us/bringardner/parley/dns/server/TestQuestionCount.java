@@ -85,7 +85,7 @@ public class TestQuestionCount {
 		udp.start();
 
 		TCPProsessor.initTCPProsessor(0, 10, LOOPBACK, 200, 8, 5000);
-		tcpPort = TCPProsessor.getServerSocket().getLocalPort();
+		tcpPort = TCPProsessor.getLocalPort();
 		tcp = new Thread(new TCPProsessor(server,0),"TestQuestionCountTCP");
 		tcp.setDaemon(true);
 		tcp.start();
@@ -96,7 +96,7 @@ public class TestQuestionCount {
 		DnsServer.setShutdown(true);
 		udp.join(3000);
 		UDPProsessor.getSock().close();
-		TCPProsessor.getServerSocket().close();
+		TCPProsessor.closeListener();
 		TCPProsessor.shutdownConnections(5000);
 		tcp.join(3000);
 		DnsServer.setShutdown(false);

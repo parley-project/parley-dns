@@ -1,5 +1,7 @@
 package us.bringardner.parley.dns.server;
 
+import us.bringardner.parley.dns.TcpTestIo;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -176,7 +178,7 @@ public class TestSecondaryZones {
 		private void serve(Socket s) {
 			try(Socket sock = s) {
 				sock.setSoTimeout(10000);
-				byte [] wire = DnsTransport.readFramed(sock, System.currentTimeMillis()+10000);
+				byte [] wire = TcpTestIo.readFramed(sock, System.currentTimeMillis()+10000);
 				Message m = new Message(new ByteBuffer(wire));
 				Tsig.Session tsig = Tsig.Session.verifyRequest(keys, wire);
 				QueryData q = new QueryData(sock.getInetAddress(), TCP, m);
