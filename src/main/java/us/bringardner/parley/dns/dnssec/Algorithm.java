@@ -52,7 +52,7 @@ import java.util.Map;
 
 import us.bringardner.parley.core.util.Der;
 import us.bringardner.parley.core.util.Ec;
-import us.bringardner.parley.core.util.PrivateKeys;
+import us.bringardner.parley.net.security.PrivateKeys;
 
 /**
  * The DNSSEC signing algorithms this server supports (RFC 8624 lists what
