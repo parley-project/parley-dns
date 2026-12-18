@@ -2,6 +2,10 @@
 
 ## parley-dns 2.0.0 (unreleased)
 
+### Changed (2026-12-18: PrivateKeys is in parley-net)
+
+- **`PrivateKeys` comes from parley-net** (`us.bringardner.parley.net.security`); DNSSEC's curve lookup uses it from there.
+
 ### Changed (2026-12-02: a number alone in the settings DNS keeps in seconds)
 
 - **`maxNegativeTtl`, `tsigFudge` and `dnssecValidity` read a number alone as seconds**, as 1.x did, so `10800` is 3
