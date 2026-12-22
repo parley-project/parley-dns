@@ -42,7 +42,8 @@ import us.bringardner.parley.dns.Tsig;
 import us.bringardner.parley.dns.Utility;
 import us.bringardner.parley.dns.resolve.QueryData;
 import us.bringardner.parley.net.server.ParleyServer;
-import us.bringardner.parley.net.server.ParleySession;
+import us.bringardner.parley.net.server.AbstractEventProcessor;
+import us.bringardner.parley.net.IConnection;
 
 /**
  * DNS over TCP (RFC 1035 4.2.2, RFC 7766), served by a parley-net {@link ParleyServer}, so nothing here knows how
@@ -162,7 +163,7 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 		s.setMaxIdleTime(idleTimeout);
 		s.setTcpNoDelay(true);
 		s.setServerBusyMessage(null);
-		s.setProcessorFactory(TCPProsessor::newConnection);
+		s.setProcessorFactory(ConnectionProcessor::new);
 		try {
 			s.startAndWait(10000);
 		} catch(Exception ex) {
@@ -298,11 +299,47 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 		}
 	}
 
-	private static HubProcessor newConnection(HubConnection connection, ParleySession session) {
-		DnsServer dns = answering;
-		Connection ret = new Connection(dns, connection);
-		connection.setDecoder(ret.watch);
-		return ret;
+	/**
+	 * The server's processor of one TCP connection. {@link Connection} does the DNS work and is a request processor
+	 * already, so the events are passed on to it.
+	 */
+	private static final class ConnectionProcessor extends AbstractEventProcessor {
+
+		private static final long serialVersionUID = 1L;
+
+		private transient Connection dns;
+
+		@Override
+		public void setConnection(IConnection connection) {
+			super.setConnection(connection);
+			dns = new Connection(answering, getHubConnection());
+			getHubConnection().setDecoder(dns.watch);
+		}
+
+		@Override
+		public void onConnect(HubConnection connection) {
+			dns.onConnect(connection);
+		}
+
+		@Override
+		public void onMessage(HubConnection connection, Object message) {
+			dns.onMessage(connection, message);
+		}
+
+		@Override
+		public void onDeadline(HubConnection connection) {
+			dns.onDeadline(connection);
+		}
+
+		@Override
+		public void onError(HubConnection connection, Throwable error) {
+			dns.onError(connection, error);
+		}
+
+		@Override
+		public void onClose(HubConnection connection) {
+			dns.onClose(connection);
+		}
 	}
 
 	/**
