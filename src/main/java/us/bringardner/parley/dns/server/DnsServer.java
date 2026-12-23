@@ -244,10 +244,8 @@ public class DnsServer extends ParleyServer
 
 	//  Directory where all DNS info is stored
 	private FileSource dnsDir;
-	//  Where the server keeps its files (see openStore), and what it was told about it on this object
+	//  The data store, where the server keeps its files (see requireDataStore)
 	private volatile FileSource store;
-	private volatile FileSource givenStore;
-	private volatile String storeText;
 
 	//  The file system of the server's files (parley.dns.fileSource): made once, see getFileSourceFactory
 	private volatile FileSourceFactory fileSourceFactory;
@@ -539,7 +537,7 @@ public class DnsServer extends ParleyServer
 
 		String tmp = null;
 
-		store = openStore();
+		store = requireDataStore();
 		initFromProperties();
 		if(!dnsDir.exists()) {
 			throw new IOException("The DNS folder "+dnsDir+" ("+PROP_DNS_DIR+") doesn't exist");
@@ -1062,30 +1060,14 @@ public class DnsServer extends ParleyServer
 		return root == null ? getFileSourceFactory().resolve(value) : DnsFiles.resolve(getFileSourceFactory(), root, value);
 	}
 
-	@Override
-	public void setDataStore(FileSource dataStore) {
-		super.setDataStore(dataStore);
-		givenStore = dataStore;
-	}
-
-	@Override
-	public void setDataStoreLocation(String location) {
-		super.setDataStoreLocation(location);
-		storeText = location == null || location.trim().isEmpty() ? null : location.trim();
-	}
-
 	/**
-	 * The data store, which a DNS server can't start without. initServer() reads files before the server framework
-	 * opens it, so it is opened here, from the same settings.
+	 * The data store, which a DNS server can't start without. start() has the framework open it before the server's
+	 * thread runs initServer().
 	 */
-	private FileSource openStore() throws IOException {
-		FileSource ret = givenStore;
+	private FileSource requireDataStore() throws IOException {
+		FileSource ret = getDataStore();
 		if( ret == null ) {
-			String text = storeText != null ? storeText : getInheritedProperty(PROPERTY_DATA_STORE);
-			if( text == null || text.trim().isEmpty() ) {
-				throw new IOException("A DNS server needs a data store: set "+propertyName(PROPERTY_DATA_STORE)+" to the folder that holds its files");
-			}
-			ret = FileSource.of(text.trim());
+			throw new IOException("A DNS server needs a data store: set "+propertyName(PROPERTY_DATA_STORE)+" to the folder that holds its files");
 		}
 		if( !ret.isDirectory() ) {
 			throw new IOException("The data store "+FileSourceFactory.safe(ret.getAbsolutePath())+" ("+propertyName(PROPERTY_DATA_STORE)+") isn't a folder");
