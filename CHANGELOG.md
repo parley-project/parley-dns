@@ -2,6 +2,13 @@
 
 ## parley-dns 2.0.0 (unreleased)
 
+### Changed (2026-12-23: `DnsServer` is a framework server)
+
+- **`DnsServer` extends parley-net's `AbstractNetServer`** (it extended `DnsBaseClass`), so it is a `Server` and a
+  `ManagedServer`: it describes its settings, takes them with `applySettings`, and reports its UDP and TCP ports.
+  `start`, `startAndWait`, `stop(timeout)` and `isRunning` are the framework's; `stopAndWait` still works.
+- The same `DnsServer` object can be started again after it stopped.
+
 ### Changed (2026-12-18: PrivateKeys is in parley-net)
 
 - **`PrivateKeys` comes from parley-net** (`us.bringardner.parley.net.security`); DNSSEC's curve lookup uses it from there.

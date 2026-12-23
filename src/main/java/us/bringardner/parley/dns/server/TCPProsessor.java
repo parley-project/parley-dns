@@ -187,6 +187,12 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 		return s == null ? 0 : s.getConnectionCount();
 	}
 
+	/** The TCP connections being served now, as the server describes them. */
+	static java.util.List<us.bringardner.parley.net.server.ParleyConnection> getConnectionList() {
+		TcpServer s = nio;
+		return s == null ? java.util.Collections.emptyList() : s.getConnectionList();
+	}
+
 	/** Connections closed at once because maxConnections (or maxConnectionsPerClient) were already open. */
 	public static long getRejected() {
 		return rejected.get();

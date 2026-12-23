@@ -40,11 +40,11 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import us.bringardner.parley.core.util.AddressMatcher;
 import us.bringardner.parley.dns.Cname;
 import us.bringardner.parley.dns.DNS;
-import us.bringardner.parley.dns.DnsBaseClass;
 import us.bringardner.parley.dns.Edns;
 import us.bringardner.parley.dns.Header;
 import us.bringardner.parley.dns.Message;
@@ -60,7 +60,14 @@ import us.bringardner.parley.dns.dnssec.Canonical;
 import us.bringardner.parley.dns.dnssec.DnssecKey;
 import us.bringardner.parley.dns.resolve.QueryData;
 import us.bringardner.parley.dns.resolve.Resolver;
+import us.bringardner.parley.core.setting.SettingDescriptor;
+import us.bringardner.parley.core.setting.SettingSections;
+import us.bringardner.parley.core.setting.SettingType;
 import us.bringardner.parley.files.FileSource;
+import us.bringardner.parley.net.server.AbstractNetServer;
+import us.bringardner.parley.net.server.ListenerInfo;
+import us.bringardner.parley.net.server.ParleyConnection;
+import us.bringardner.parley.net.server.SessionState;
 import us.bringardner.parley.files.FileSourceFactory;
 import us.bringardner.parley.files.IRandomAccessStream;
 import us.bringardner.parley.net.server.IDomainList;
@@ -71,7 +78,7 @@ import us.bringardner.parley.net.server.PropertiesDomainList;
  * Creation date: (8/26/2001 5:26:49 AM)
  * @author Tony Bringardner
  */
-public class DnsServer  extends DnsBaseClass implements Runnable
+public class DnsServer extends AbstractNetServer
 {
 	public static final String PROP_DEFAULT_ZONE = "parley.dns.masterZone";
 	public static final String PROP_DNS_PROPERTIES = "parley.dns.configFile";
@@ -235,8 +242,6 @@ public class DnsServer  extends DnsBaseClass implements Runnable
 	private volatile boolean recursionAvailable = true;
 
 
-	private Thread thread;	
-
 	//  Directory where all DNS info is stored
 	private FileSource dnsDir;
 
@@ -298,7 +303,6 @@ public class DnsServer  extends DnsBaseClass implements Runnable
 	private int UDPProcCount = 10;
 	private UDPProsessor [] UDPProcs;
 
-	private volatile boolean running = false;
 	//  When it started serving (ms since the epoch), or 0; the TCP port it serves (for JMX)
 	private volatile long startedAt;
 	private volatile int servingTcpPort;
@@ -338,8 +342,10 @@ public class DnsServer  extends DnsBaseClass implements Runnable
 	 * Server constructor comment.
 	 */
 	public DnsServer() {
-
-
+		super(Message.DNSPORT);
+		setPropertyPrefix("parley.dns");
+		setName("DNS-Server");
+		setDaemon(true);
 	}
 
 	/*
@@ -365,10 +371,6 @@ public class DnsServer  extends DnsBaseClass implements Runnable
 		this.standAlone = standAlone;
 
 
-	}
-
-	public boolean isRunning() {
-		return running;
 	}
 
 	/**
@@ -943,9 +945,45 @@ public class DnsServer  extends DnsBaseClass implements Runnable
 
 
 
-	/** The settings: the system properties. */
+	//  What an application set on this server (applySettings): used before the system properties and settings files
+	private final Map<String, String> given = new ConcurrentHashMap<String, String>();
+
+	@Override
+	public String getProperty(String name, String defaultValue) {
+		//  (null while the super class is being constructed)
+		String ret = given == null || name == null ? null : given.get(name);
+		return ret != null ? ret : super.getProperty(name, defaultValue);
+	}
+
+	private void give(String name, String value) {
+		if( value == null || value.trim().isEmpty() ) {
+			given.remove(name);
+		} else {
+			given.put(name, value.trim());
+		}
+	}
+
+	@Override
+	public void setPort(int port) {
+		super.setPort(port);
+		give(PROP_PORT, port < 0 ? null : String.valueOf(port));
+	}
+
+	@Override
+	public void setBindAddr(InetAddress address) {
+		super.setBindAddr(address);
+		give(PROP_BIND_ADDRESS, address == null ? null : address.getHostAddress());
+	}
+
+	/** The settings: the system properties, with what was set on this server over them. */
 	private Properties settings() {
-		return System.getProperties();
+		if( given.isEmpty() ) {
+			return System.getProperties();
+		}
+		Properties ret = new Properties();
+		ret.putAll(System.getProperties());
+		ret.putAll(given);
+		return ret;
 	}
 
 	/**
@@ -1871,6 +1909,7 @@ public class DnsServer  extends DnsBaseClass implements Runnable
 		logError(ex.getMessage(), ex.getCause());
 		setState("Failed to start");
 		running = false;
+		startupError = ex;
 		try {
 			closeListeners();
 			TCPProsessor.shutdownConnections(2000);
@@ -1926,29 +1965,42 @@ public class DnsServer  extends DnsBaseClass implements Runnable
 		shutdown = newShutdown;
 	}
 
-	public void start() {
-		start(false);
+	/**
+	 * Start the server in its own thread. Use {@link #startAndWait(long)} or {@link #awaitStarted(long)} to
+	 * wait until it is serving (or to learn why it could not start). It does nothing while the server runs.
+	 */
+	@Override
+	public synchronized void start() {
+		if( isAlive() ) {
+			return;
+		}
+		//  (a server stopped before in this JVM left the flag set)
+		setShutdown(false);
+		//  initServer() does nothing while the processors of an earlier start are there
+		UDPProcs = null;
+		TCPProcs = null;
+		workers.clear();
+		startupError = null;
+		startupFailure = null;
+		startLatch = new java.util.concurrent.CountDownLatch(1);
+		setState("Started");
+		super.start();
+		Throwable error = getStartupError();
+		if( error != null && !isAlive() ) {
+			//  the settings can't be used: there is no thread to report it
+			startupFailure = new StartupException(error.getMessage(), error, -1);
+			startLatch.countDown();
+		}
 	}
 
 	/**
-	 * Start the server in its own thread. Use {@link #awaitStarted(long)} to wait
-	 * until it is serving (or to learn why it could not start).
-	 * 
 	 * @param standAlone kept for compatibility; a failed start no longer exits the JVM
 	 *   (main() does that, using awaitStarted()).
 	 */
 	public void start(boolean standAlone) {
-		if( !running ) {
+		if( !isRunning() ) {
 			this.standAlone = standAlone;
-			startupFailure = null;
-			startLatch = new java.util.concurrent.CountDownLatch(1);
-			thread = new Thread(this);
-			thread.setName("DNS-Server");
-			thread.setDaemon(true);
-			thread.start();
-
-			setState("Started");
-
+			start();
 		}
 	}
 
@@ -3331,10 +3383,12 @@ public class DnsServer  extends DnsBaseClass implements Runnable
 	}
 
 
+	@Override
 	public void stop() 	{
 		unregisterManagement();
 		running = false;
 		shutdown = true;
+		super.stop();
 		//  TCP (NioServer) doesn't watch the shutdown flag: stop accepting and close connections
 		TCPProsessor.closeListener();
 		Thread t = thread;
@@ -3344,23 +3398,31 @@ public class DnsServer  extends DnsBaseClass implements Runnable
 		Resolver.shutDown();
 	}
 
+	/** The same as {@link #stop(long)}. */
+	public boolean stopAndWait(long timeoutMs) throws InterruptedException {
+		return stop(timeoutMs, false);
+	}
+
 	/**
 	 * Stop the server and wait (up to timeoutMs in total) for the threads it
 	 * started to finish. The listening sockets are closed so threads blocked
 	 * in receive()/accept() wake up at once instead of after their socket
 	 * timeout (stop() alone left them running for up to that long, and they
 	 * kept serving if the shutdown flag was cleared in the meantime).
-	 * 
+	 *
+	 * @param interrupt not used: stop() always interrupts the server's thread
 	 * @return true if every thread finished in time
 	 */
-	public boolean stopAndWait(long timeoutMs) throws InterruptedException {
-		long deadline = System.currentTimeMillis()+timeoutMs;
+	@Override
+	public boolean stop(long timeoutMs, boolean interrupt) throws InterruptedException {
+		//  0 is as long as it takes
+		long deadline = System.currentTimeMillis()+(timeoutMs > 0 ? timeoutMs : TimeUnit.DAYS.toMillis(1));
 		stop();
 		java.util.concurrent.ScheduledExecutorService m = maintenance;
 		stopMaintenance();
 		if( m != null ) {
 			//  a reload or re-sign in progress finishes first
-			m.awaitTermination(Math.max(1, deadline-System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS);
+			m.awaitTermination(Math.max(1, deadline-System.currentTimeMillis()), TimeUnit.MILLISECONDS);
 		}
 		closeListeners();
 		ZoneNotifier n = notifier;
@@ -3394,5 +3456,220 @@ public class DnsServer  extends DnsBaseClass implements Runnable
 		ret &= m == null || m.isTerminated();
 		ret &= still == null;
 		return ret;
+	}
+
+	// ------------------------------------------------------------------ what an administration tool sees
+
+	@Override
+	public String getShortName() {
+		return "dns";
+	}
+
+	/** @return the TCP port the server is listening on, or -1 when it is not */
+	@Override
+	public int getLocalPort() {
+		return isRunning() ? TCPProsessor.getLocalPort() : -1;
+	}
+
+	@Override
+	public int getConnectionCount() {
+		return isRunning() ? TCPProsessor.getActiveConnections() : 0;
+	}
+
+	/** Nothing: DNS has no sessions. The TCP listener looks after its own connections. */
+	@Override
+	public void sessionClosed(SessionState session) {
+	}
+
+	/** The TCP connections; UDP has none. */
+	@Override
+	public List<ParleyConnection> getConnectionList() {
+		return isRunning() ? TCPProsessor.getConnectionList() : Collections.<ParleyConnection>emptyList();
+	}
+
+	@Override
+	public List<ListenerInfo> getListenerInfo() {
+		List<ListenerInfo> ret = new ArrayList<ListenerInfo>();
+		if( isRunning() ) {
+			java.net.DatagramSocket udp = UDPProsessor.getSock();
+			if( udp != null && !udp.isClosed() ) {
+				ret.add(new ListenerInfo("udp", addressText(udp.getLocalAddress()), udp.getLocalPort(), false, true, 0, 0));
+			}
+			int tcp = TCPProsessor.getLocalPort();
+			if( tcp > 0 ) {
+				ret.add(new ListenerInfo("tcp", addressText(TCPProsessor.getBindAddress()), tcp, false, true,
+						getIntProperty(PROP_TCP_MAX_CONNECTIONS, TCPProsessor.DEFAULT_MAX_CONNECTIONS),
+						TCPProsessor.getActiveConnections()));
+			}
+		}
+		return ret;
+	}
+
+	private static String addressText(InetAddress address) {
+		return address == null || address.isAnyLocalAddress() ? "*" : address.getHostAddress();
+	}
+
+	// ------------------------------------------------------------------ settings
+
+	/**
+	 * The DNS settings. Of the ones every framework server has, only the port, the bind address and the data
+	 * store are here: DNS reads none of the others.
+	 */
+	@Override
+	public List<SettingDescriptor> getSettingDescriptors() {
+		List<SettingDescriptor> ret = new ArrayList<SettingDescriptor>();
+		for(SettingDescriptor d : super.getSettingDescriptors()) {
+			if( d.getKey().equals(PROPERTY_PORT) || d.getKey().equals(PROPERTY_DATA_STORE) ) {
+				ret.add(d);
+			}
+		}
+		ret.add(setting(PROP_BIND_ADDRESS, SettingType.TEXT, SettingSections.PORTS, "Bind address",
+				"The local address the server listens on. Empty means only this machine (the loopback address); 0.0.0.0 means all of its addresses.").build());
+
+		String s = SettingSections.PORTS;
+		ret.add(number(PROP_UDP_PORT, s, "UDP port", "Empty: the port above.", null).min(0).max(65535).advanced(true).build());
+		ret.add(text(PROP_UDP_BIND_ADDRESS, s, "UDP bind address", "Empty: the bind address above.").advanced(true).build());
+		ret.add(number(PROP_TCP_PORT, s, "TCP port", "Empty: the port above.", null).min(0).max(65535).advanced(true).build());
+		ret.add(text(PROP_TCP_BIND_ADDRESS, s, "TCP bind address", "Empty: the bind address above.").advanced(true).build());
+		ret.add(number(PROP_TCP_BACKLOG, s, "TCP listen backlog", "How many connections may wait to be accepted.", "10").min(0).advanced(true).build());
+
+		s = SettingSections.STORAGE;
+		ret.add(path(PROP_DNS_DIR, s, "DNS folder", "Holds the root hints and key files. It has to exist.").defaultValue(DEFAULT_DNS_DIR).build());
+		ret.add(path(PROP_ZONE_DIR, s, "Zone folder", "The folder of the zone files, <domain>.txt.").defaultValue("zones").build());
+		ret.add(text(PROP_DEFAULT_ZONE, s, "Primary domain", "The master zone's name.").build());
+		ret.add(path(PROP_SHARED_ZONE, s, "Shared zone file", "A zone served under every listed domain.").build());
+		ret.add(text(PROP_DOMAIN_LIST, s, "Domain list class", "The class that lists the domains served from the shared zone.").advanced(true).build());
+		ret.add(text(PROP_CATALOG_ZONE, s, "Catalog zone", "A zone listing a primary's zones (RFC 9432).").advanced(true).build());
+		ret.add(text(PROP_FILE_SOURCE, s, "File system", "The type of file system the server's files are on. Empty: the local disk.").advanced(true).build());
+
+		s = SettingSections.CONNECTIONS;
+		ret.add(number(PROP_TCP_MAX_CONNECTIONS, s, "Most TCP connections", "The most TCP connections served at once.",
+				String.valueOf(TCPProsessor.DEFAULT_MAX_CONNECTIONS)).min(1).build());
+		ret.add(number(PROP_TCP_MAX_CONNECTIONS_PER_CLIENT, s, "Most TCP connections per client", "0 means no limit.",
+				String.valueOf(TCPProsessor.DEFAULT_MAX_CONNECTIONS_PER_CLIENT)).min(0).build());
+
+		s = SettingSections.TIMEOUTS;
+		ret.add(span(PROP_TCP_IDLE_TIMEOUT, s, "TCP idle time", "An idle TCP connection is closed after this long.", "10s").build());
+		ret.add(span(PROP_UDP_TIMEOUT, s, "UDP read timeout", "Empty: 5s.", null).advanced(true).build());
+
+		s = "Zone transfers and updates";
+		ret.add(list(PROP_AXFR_ALLOW, s, "May transfer zones", "Addresses and networks allowed to transfer zones.").build());
+		ret.add(list(PROP_AXFR_KEYS, s, "Transfer keys", "TSIG key names whose signed requests may transfer zones.").build());
+		ret.add(list(PROP_NOTIFY, s, "Notify", "Secondaries to tell when a zone changes.").build());
+		ret.add(text(PROP_NOTIFY_KEY, s, "Notify key", "TSIG key name that signs NOTIFY.").advanced(true).build());
+		ret.add(number(PROP_NOTIFY_RETRIES, s, "Notify attempts", "Attempts per NOTIFY.", "5").min(0).advanced(true).build());
+		ret.add(span(PROP_NOTIFY_TIMEOUT, s, "Notify wait", "First wait for a NOTIFY answer.", "2s").advanced(true).build());
+		ret.add(list(PROP_SECONDARY_ZONES, s, "Secondary zones", "Zones this server copies from a primary.").build());
+		ret.add(text(PROP_PRIMARY_ADDRESS, s, "Primary address", "Where the secondary zones come from: address[:port].").build());
+		ret.add(text(PROP_PRIMARY_TSIG_KEY, s, "Primary key", "TSIG key name used with the primary.").advanced(true).build());
+		ret.add(list(PROP_UPDATE_KEYS, s, "Update keys", "TSIG key names whose signed updates may change zones.").build());
+		ret.add(list(PROP_UPDATE_ALLOW, s, "May update unsigned", "Addresses allowed to send unsigned updates.").advanced(true).build());
+		ret.add(path(PROP_TSIG_KEY_FILE, s, "TSIG key file", "A file of keys, one 'name algorithm secret' per line.").build());
+		ret.add(span(PROP_TSIG_FUDGE, s, "TSIG clock difference", "Largest clock difference accepted. A number alone is seconds.", "5m")
+				.unit(TimeUnit.SECONDS).advanced(true).build());
+
+		s = "DNSSEC";
+		ret.add(path(PROP_DNSSEC_KEY_DIR, s, "Key folder", "The zones' keys. Empty: the zone folder.").build());
+		ret.add(span(PROP_DNSSEC_VALIDITY, s, "Signature lifetime", "A number alone is seconds.", "14d").unit(TimeUnit.SECONDS).build());
+		ret.add(list(PROP_DNSSEC_NSEC3, s, "NSEC3 zones", "Zones signed with NSEC3, or * for all.").advanced(true).build());
+		ret.add(number(PROP_DNSSEC_NSEC3_ITERATIONS, s, "NSEC3 iterations", "Extra hash iterations.", "0").min(0).max(100).advanced(true).build());
+		ret.add(text(PROP_DNSSEC_NSEC3_SALT, s, "NSEC3 salt", "In hex, or - for none.").advanced(true).build());
+
+		s = "Answers";
+		ret.add(flag(PROP_JDNS_RA, s, "Recursion", "Look up names this server has no zone for.", "true").build());
+		ret.add(flag(PROP_ZONE_CUT_REFERRALS, s, "Refer at delegations", "Answer names below a delegation with a referral.", "true").advanced(true).build());
+		ret.add(flag(PROP_REPORT_AUTHORIZATIONS, s, "DMARC report authorizations", "Answer them for listed domains.", "true").advanced(true).build());
+		ret.add(number(PROP_UDP_MAX_RESPONSE, s, "Largest UDP answer", "Bytes. Longer answers are truncated.", "512").min(512).advanced(true).build());
+		ret.add(number(PROP_EDNS_UDP_SIZE, s, "EDNS UDP size", "Bytes offered to clients that use EDNS.",
+				String.valueOf(Edns.DEFAULT_UDP_SIZE)).min(512).advanced(true).build());
+		ret.add(number(PROP_UDP_PROC_COUNT, s, "UDP threads", "Threads that read UDP requests.", "10").min(1).advanced(true).build());
+		ret.add(flag(PROP_DEBUG, s, "Debug", "Extra debug output.", "true").advanced(true).build());
+		return ret;
+	}
+
+	private SettingDescriptor.Builder setting(String property, SettingType type, String section, String label, String description) {
+		return SettingDescriptor.builder(property.substring("parley.dns.".length()), type)
+				.section(section)
+				.label(label)
+				.description(description)
+				.setter(value -> give(property, value))
+				.getter(() -> {
+					String ret = getProperty(property);
+					return ret == null ? "" : ret;
+				});
+	}
+
+	private SettingDescriptor.Builder text(String property, String section, String label, String description) {
+		return setting(property, SettingType.TEXT, section, label, description);
+	}
+
+	private SettingDescriptor.Builder list(String property, String section, String label, String description) {
+		return setting(property, SettingType.LIST, section, label, description);
+	}
+
+	private SettingDescriptor.Builder path(String property, String section, String label, String description) {
+		return setting(property, SettingType.FILE_PATH, section, label, description);
+	}
+
+	private SettingDescriptor.Builder number(String property, String section, String label, String description, String def) {
+		return setting(property, SettingType.WHOLE_NUMBER, section, label, description).defaultValue(def);
+	}
+
+	private SettingDescriptor.Builder span(String property, String section, String label, String description, String def) {
+		return setting(property, SettingType.TIME_SPAN, section, label, description).defaultValue(def).min(0);
+	}
+
+	private SettingDescriptor.Builder flag(String property, String section, String label, String description, String def) {
+		return setting(property, SettingType.TRUE_FALSE, section, label, description).defaultValue(def);
+	}
+
+	// ------------------------------------------------------------------ logging and status
+
+	//  setState is called several times per query, so it only stores
+	//  references; the text is built when someone asks (admin status).
+	private static final class State {
+		final String text;
+		final Object detail;
+		final long time = System.currentTimeMillis();
+		State(String text, Object detail) {
+			this.text = text;
+			this.detail = detail;
+		}
+	}
+	private volatile State state = new State("Not Started", null);
+
+	public void log(String msg) {
+		logDebug(msg);
+	}
+
+	/** Debug log entry whose text is only built when debug logging is enabled. */
+	public void log(java.util.function.Supplier<String> msg) {
+		logDebug(msg);
+	}
+
+	public void log(String msg, Throwable e1) {
+		logError(msg,e1);
+	}
+
+	public void log(Exception ex,String msg) {
+		logError(msg,ex);
+	}
+
+	public String getState() {
+		State s = state;
+		StringBuilder ret = new StringBuilder(s.text);
+		if( s.detail != null ) {
+			ret.append(':').append(s.detail);
+		}
+		return ret.append(' ').append(new java.util.Date(s.time)).toString();
+	}
+
+	public void setState(String newState) {
+		state = new State(newState, null);
+	}
+
+	/** Like setState(String) but detail.toString() is only called if the state is displayed. */
+	public void setState(String newState, Object detail) {
+		state = new State(newState, detail);
 	}
 }
