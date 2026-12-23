@@ -23,7 +23,7 @@ import us.bringardner.parley.dns.TestFiles;
 import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.logging.testing.ErrorsExpected;
 import us.bringardner.parley.net.server.ListenerInfo;
-import us.bringardner.parley.net.server.ManagedServer;
+import us.bringardner.parley.net.server.ParleyServer;
 import us.bringardner.parley.net.server.ServerManager;
 
 /** The DNS server set up, started and stopped the way an administration tool does it. */
@@ -34,7 +34,7 @@ public class TestManagedServer {
 	static Path tmp;
 
 	private final DnsServer dns = new DnsServer();
-	private final ManagedServer server = dns;
+	private final ParleyServer server = dns;
 
 	@AfterEach
 	public void stop() throws InterruptedException {
