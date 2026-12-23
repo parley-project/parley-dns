@@ -28,8 +28,6 @@ package us.bringardner.parley.dns.server;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 
 import us.bringardner.parley.core.hub.HubConnection;
 import us.bringardner.parley.core.hub.HubFrame;
@@ -41,37 +39,19 @@ import us.bringardner.parley.dns.Message;
 import us.bringardner.parley.dns.Tsig;
 import us.bringardner.parley.dns.Utility;
 import us.bringardner.parley.dns.resolve.QueryData;
-import us.bringardner.parley.net.server.ParleyServer;
 import us.bringardner.parley.net.server.AbstractEventProcessor;
 import us.bringardner.parley.net.IConnection;
 
 /**
- * DNS over TCP (RFC 1035 4.2.2, RFC 7766), served by a parley-net {@link ParleyServer}, so nothing here knows how
- * connections are made: they come from a hub, one {@link HubConnection} each.
- * <p>
- * The server applies the limits:
- * <ul>
- * <li>at most maxConnections connections; one more is closed at once (the client
- *     can retry) rather than queued behind idle ones;</li>
- * <li>at most maxConnectionsPerClient from one address (round 5 #72), so one host
- *     can't take every slot;</li>
- * <li>a connection with no traffic for the idle timeout is closed;</li>
- * <li>a message must arrive within the idle timeout once it has started (round 5
- *     #78): a client that sends a byte now and then is never idle, but it can no
- *     longer hold a slot that way.</li>
- * </ul>
- * Each connection has a {@link Connection} processor. Its messages arrive one at a time, in order, and are answered
- * in that order (recursion, UPDATE and zone transfers may take a while).
- * <p>
- * The static methods are the API DnsServer and the tests use (initTCPProsessor, getLocalPort, shutdownConnections...).
- * {@link #initTCPProsessor} opens the port, so a port that can't be used is an error there; the first TCPProsessor that is run
- * gives the server the DnsServer it answers for. The tcpTimeout setting and the number of reactor threads
- * (parley.dns.tcpProcCount) no longer have a meaning: the hub decides how it reads connections.
+ * DNS over TCP (RFC 1035 4.2.2, RFC 7766): what serves one connection. {@link DnsServer} is the server, a parley-net
+ * {@code ParleyServer}; it applies the limits (connections, connections from one address, idle time) and makes a
+ * {@link ConnectionProcessor} for each connection. A message must also arrive within the idle time once it has started
+ * (round 5 #78): a client that sends a byte now and then is never idle, but it can no longer hold a slot that way.
  * 
  * Creation date: (8/26/2001 10:41:48 AM)
  * @author Tony Bringardner
  */
-public class TCPProsessor extends DnsRequestProcessor implements Runnable {
+public class TCPProsessor {
 
 	/** Default idle timeout (ms). RFC 7766 6.2.3: seconds, not the 2 minutes of RFC 1035. */
 	public static final int DEFAULT_IDLE_TIMEOUT = 10_000;
@@ -88,181 +68,7 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 	/** Bytes queued for one client before a sender (e.g. a zone transfer) waits for it to read. */
 	static final int MAX_PENDING_WRITE = 256*1024;
 
-	//  The server of the last initTCPProsessor (null after shutdownConnections)
-	private static volatile TcpServer nio;
-	//  The DnsServer the connections are answered for: set by the first TCPProsessor that runs
-	private static volatile DnsServer answering;
-	private static volatile int idleTimeout = DEFAULT_IDLE_TIMEOUT;
-	private static final AtomicLong rejected = new AtomicLong();
-
 	public static volatile boolean debug = false;
-
-	/**
-	 * 
-	 * Creation date: (8/26/2001 11:37:51 AM)
-	 * @param me int
-	 */
-	public TCPProsessor(DnsServer svr, int me) {
-		server   = svr;
-	}
-
-	/** @return the port the server listens on (0 for a port the system chose is the port it got), -1 if it isn't open */
-	public static int getLocalPort() {
-		TcpServer s = nio;
-		return s == null ? -1 : s.getLocalPort();
-	}
-
-	/** @return the address the server is bound to, null if it isn't open or is bound to every address */
-	public static InetAddress getBindAddress() {
-		TcpServer s = nio;
-		return s == null ? null : s.getBindAddr();
-	}
-
-	public static void initTCPProsessor(int bindPort,int backlog,InetAddress bindAddress, int timeout) throws IOException {
-		initTCPProsessor(bindPort, backlog, bindAddress, timeout, DEFAULT_MAX_CONNECTIONS, DEFAULT_IDLE_TIMEOUT);
-	}
-
-	public static void initTCPProsessor(int bindPort,int backlog,InetAddress bindAddress, int timeout,
-			int maxConnections, int idleTimeoutMs) throws IOException {
-		initTCPProsessor(bindPort, backlog, bindAddress, timeout, maxConnections, idleTimeoutMs,
-				DEFAULT_MAX_CONNECTIONS_PER_CLIENT, 1);
-	}
-
-	public static void initTCPProsessor(int bindPort,int backlog,InetAddress bindAddress, int timeout,
-			int maxConnections, int idleTimeoutMs, int maxPerClient, int reactors) throws IOException {
-		initTCPProsessor(bindPort, backlog, bindAddress, timeout, maxConnections, idleTimeoutMs, maxPerClient, reactors, null);
-	}
-
-	/**
-	 * Open the TCP port: the server is running when this returns.
-	 *
-	 * @param timeout not used (it was the accept timeout of the blocking acceptors)
-	 * @param maxConnections most connections served at once
-	 * @param idleTimeoutMs a connection with no traffic for this long is closed, and
-	 *  a message that has started must be complete within it
-	 * @param maxPerClient most connections from one client address, 0 for no limit
-	 * @param reactors not used (the hub decides how it reads connections)
-	 * @param settings not used
-	 * @throws IOException if the port can't be opened
-	 * @since 2.0.0
-	 */
-	public synchronized static void initTCPProsessor(int bindPort,int backlog,InetAddress bindAddress, int timeout,
-			int maxConnections, int idleTimeoutMs, int maxPerClient, int reactors,
-			us.bringardner.parley.core.BaseObject settings) throws IOException {
-		//  A previous server (re-initialization) is shut down first
-		shutdownConnections(1000);
-
-		idleTimeout = idleTimeoutMs > 0 ? idleTimeoutMs : DEFAULT_IDLE_TIMEOUT;
-		int max = maxConnections > 0 ? maxConnections : DEFAULT_MAX_CONNECTIONS;
-		TcpServer s = new TcpServer();
-		s.setPort(bindPort);
-		s.setBindAddr(bindAddress);
-		s.setBacklog(backlog);
-		s.setMaxConnections(max);
-		s.setMaxConnectionsPerClient(Math.max(0, maxPerClient));
-		s.setMaxIdleTime(idleTimeout);
-		s.setTcpNoDelay(true);
-		s.setServerBusyMessage(null);
-		s.setProcessorFactory(ConnectionProcessor::new);
-		try {
-			s.startAndWait(10000);
-		} catch(Exception ex) {
-			s.stop();
-			throw ex instanceof IOException ? (IOException) ex : new IOException(ex.getMessage(), ex);
-		}
-		Throwable failure = s.getStartupError();
-		if( failure != null || !s.isRunning() ) {
-			s.stop();
-			if( failure instanceof IOException ) {
-				throw (IOException) failure;
-			}
-			throw new IOException("Can't open the TCP port "+bindPort+(failure == null ? "" : ": "+failure), failure);
-		}
-		nio = s;
-	}
-
-	/** Number of TCP connections being served now. */
-	public static int getActiveConnections() {
-		TcpServer s = nio;
-		return s == null ? 0 : s.getConnectionCount();
-	}
-
-	/** The TCP connections being served now, as the server describes them. */
-	static java.util.List<us.bringardner.parley.net.server.ParleyConnection> getConnectionList() {
-		TcpServer s = nio;
-		return s == null ? java.util.Collections.emptyList() : s.getConnectionList();
-	}
-
-	/** Connections closed at once because maxConnections (or maxConnectionsPerClient) were already open. */
-	public static long getRejected() {
-		return rejected.get();
-	}
-
-	public static int getIdleTimeout() {
-		return idleTimeout;
-	}
-
-	/** @return the most connections from one client address, 0 for no limit */
-	public static int getMaxConnectionsPerClient() {
-		TcpServer s = nio;
-		return s == null ? DEFAULT_MAX_CONNECTIONS_PER_CLIENT : s.getMaxConnectionsPerClient();
-	}
-
-	/**
-	 * Stop accepting connections, close every open one and stop the server.
-	 * @return true if everything stopped within ms
-	 */
-	public static boolean shutdownConnections(long ms) {
-		TcpServer s = nio;
-		nio = null;
-		answering = null;
-		if( s == null ) {
-			return true;
-		}
-		try {
-			s.stop(Math.max(1, ms), false);
-		} catch(InterruptedException ex) {
-			Thread.currentThread().interrupt();
-			return false;
-		}
-		return !s.isRunning();
-	}
-
-	/**
-	 * Stop accepting connections (DnsServer's closeListeners). Open connections are
-	 * closed too; {@link #shutdownConnections(long)} waits for that.
-	 */
-	public static void closeListener() {
-		TcpServer s = nio;
-		if( s != null ) {
-			s.stop();
-		}
-	}
-
-	/**
-	 * The first TCPProsessor that is run gives the server the DnsServer it answers for and returns: the hub's threads
-	 * do the work. Another one returns at once.
-	 **/
-	public void run ()
-	{
-		TcpServer s = nio;
-		if( s == null ) {
-			log("Can't run without init");
-			setState("No socket, can't run");
-			return;
-		}
-		if( !s.claim() ) {
-			setState("Not needed, the server runs in another TCPProsessor");
-			return;
-		}
-		answering = server;
-		setState("Running");
-	}
-
-	/** Acceptors never answer queries themselves (see Connection). */
-	public void sendResponse(Message msg) {
-		throw new IllegalStateException("TCPProsessor is an acceptor; responses are sent by Connection");
-	}
 
 	/**
 	 * Write one length-prefixed DNS message (RFC 1035 4.2.2) to a stream (clients, tests).
@@ -275,50 +81,26 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 		out.flush();
 	}
 
-	/** The server: counts rejected connections and sends them nothing. */
-	static final class TcpServer extends ParleyServer {
-
-		private final AtomicBoolean claimed = new AtomicBoolean();
-
-		TcpServer() {
-			super(0, "DnsTcp");
-			setPropertyPrefix("parley.dns.tcp");
-		}
-
-		boolean claim() {
-			return claimed.compareAndSet(false, true);
-		}
-
-		@Override
-		protected Admission admit(InetAddress client, Object remote) {
-			Admission ret = super.admit(client, remote);
-			if( ret != Admission.ADMITTED ) {
-				//  No busy message on the DNS port: the connection is just closed
-				rejected.incrementAndGet();
-			}
-			return ret;
-		}
-
-		@Override
-		public byte[] getBusyReply(us.bringardner.parley.core.hub.HubListener listener) {
-			return new byte[0];
-		}
-	}
-
 	/**
 	 * The server's processor of one TCP connection. {@link Connection} does the DNS work and is a request processor
 	 * already, so the events are passed on to it.
 	 */
-	private static final class ConnectionProcessor extends AbstractEventProcessor {
+	static class ConnectionProcessor extends AbstractEventProcessor {
 
 		private static final long serialVersionUID = 1L;
+
+		private final transient DnsServer server;
+
+		ConnectionProcessor(DnsServer server) {
+			this.server = server;
+		}
 
 		private transient Connection dns;
 
 		@Override
 		public void setConnection(IConnection connection) {
 			super.setConnection(connection);
-			dns = new Connection(answering, getHubConnection());
+			dns = new Connection(server, getHubConnection());
 			getHubConnection().setDecoder(dns.watch);
 		}
 
@@ -354,10 +136,12 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 	 */
 	private static final class FrameWatch implements us.bringardner.parley.core.hub.HubDecoder {
 		private final HubConnection connection;
+		private final long idleTimeout;
 		private volatile long partialSince;
 
-		FrameWatch(HubConnection connection) {
+		FrameWatch(HubConnection connection, long idleTimeout) {
 			this.connection = connection;
+			this.idleTimeout = idleTimeout;
 		}
 
 		@Override
@@ -392,6 +176,7 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 
 		private final HubConnection conn;
 		private final FrameWatch watch;
+		private final long idleTimeout;
 		private final InetAddress client;
 		//  Set after a malformed message: frames already read are not processed
 		private volatile boolean closing;
@@ -399,7 +184,9 @@ public class TCPProsessor extends DnsRequestProcessor implements Runnable {
 		Connection(DnsServer svr, HubConnection conn) {
 			this.server = svr;
 			this.conn = conn;
-			this.watch = new FrameWatch(conn);
+			long idle = svr == null ? DEFAULT_IDLE_TIMEOUT : svr.getMaxIdleTime();
+			this.idleTimeout = idle > 0 ? idle : DEFAULT_IDLE_TIMEOUT;
+			this.watch = new FrameWatch(conn, idleTimeout);
 			InetAddress a = null;
 			try {
 				a = InetAddress.getByName(conn.getRemoteHost());

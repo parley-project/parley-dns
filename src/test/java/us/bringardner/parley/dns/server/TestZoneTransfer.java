@@ -69,7 +69,7 @@ public class TestZoneTransfer {
 	static Path tmp;
 
 	private FileSource dir;
-	private DnsServer server;
+	private TcpTestServer server;
 	private static final InetAddress LOOPBACK = InetAddress.getLoopbackAddress();
 	private static final int TCP = -1;		//  QueryData port for a TCP request
 
@@ -99,7 +99,7 @@ public class TestZoneTransfer {
 	@BeforeEach
 	public void setup() throws IOException {
 		dir = TestFiles.newFolder(tmp, "axfr");
-		server = new DnsServer();
+		server = new TcpTestServer();
 		server.addZone(new Zone(write("xfr.test.txt", zoneText("xfr.test", 7, ""))));
 		server.setRecursionAvailable(false);
 	}
@@ -248,10 +248,7 @@ public class TestZoneTransfer {
 			port = probe.getLocalPort();
 		}
 		DnsServer.setShutdown(false);
-		TCPProsessor.initTCPProsessor(port, 5, LOOPBACK, 2000);
-		Thread t = new Thread(new TCPProsessor(server,0),"TestAxfrTCP");
-		t.setDaemon(true);
-		t.start();
+		server.listen(LOOPBACK, port);
 		try(Socket s = new Socket(LOOPBACK, port)) {
 			s.setSoTimeout(5000);
 			Message q = new Message();
@@ -279,8 +276,7 @@ public class TestZoneTransfer {
 			}
 			assertEquals(11, all.size());
 		} finally {
-			TCPProsessor.closeListener();
-			t.join(3000);
+			server.unlisten();
 		}
 	}
 

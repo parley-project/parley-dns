@@ -55,7 +55,7 @@ import us.bringardner.parley.dns.RR;
 import us.bringardner.parley.dns.TestFiles;
 import us.bringardner.parley.dns.Tsig;
 import us.bringardner.parley.dns.server.DnsServer;
-import us.bringardner.parley.dns.server.TCPProsessor;
+import us.bringardner.parley.dns.server.TcpTestServer;
 import us.bringardner.parley.dns.server.UDPProsessor;
 import us.bringardner.parley.dns.server.Zone;
 import us.bringardner.parley.files.FileSource;
@@ -74,7 +74,7 @@ public class TestNsUpdate {
 	private static final FileSource FIXTURES = Fixtures.file("TestFiles/nsupdate");
 	private static final String BIND_VERSION = "9.18.39-0ubuntu0.24.04.7-Ubuntu";
 
-	private static DnsServer server;
+	private static TcpTestServer server;
 	private static int port;
 	private static FileSource dir;
 	private static DatagramSocket sink;
@@ -89,7 +89,7 @@ public class TestNsUpdate {
 				secret = line.replaceAll(".*\"(.*)\".*", "$1");
 			}
 		}
-		server = new DnsServer();
+		server = new TcpTestServer();
 		server.setRecursionAvailable(false);
 		server.setAxfrAllow("127.0.0.0/8");
 		server.setTsigKeys(Tsig.KeyRing.parse("upd.key:hmac-sha256:"+secret));
@@ -110,13 +110,10 @@ public class TestNsUpdate {
 		}
 		DnsServer.setShutdown(false);
 		UDPProsessor.initUDPProsessor(port, InetAddress.getLoopbackAddress(), 200);
-		TCPProsessor.initTCPProsessor(port, 5, InetAddress.getLoopbackAddress(), 200);
+		server.listen(InetAddress.getLoopbackAddress(), port);
 		Thread u = new Thread(new UDPProsessor(server, 0), "TestNsUpdateUDP");
 		u.setDaemon(true);
 		u.start();
-		Thread t = new Thread(new TCPProsessor(server, 0), "TestNsUpdateTCP");
-		t.setDaemon(true);
-		t.start();
 		//  A UDP port that never answers, and a closed one
 		sink = new DatagramSocket(0, InetAddress.getLoopbackAddress());
 		try(ServerSocket s = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
@@ -138,7 +135,7 @@ public class TestNsUpdate {
 		NsUpdate.setErr(System.err);
 		NsUpdate.setInteractive(null);
 		UDPProsessor.getSock().close();
-		TCPProsessor.closeListener();
+		server.unlisten();
 		sink.close();
 		delete(dir);
 	}

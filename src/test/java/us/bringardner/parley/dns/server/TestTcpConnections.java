@@ -59,7 +59,7 @@ public class TestTcpConnections {
 	static Path tmp;
 
 	private static FileSource dir;
-	private static DnsServer server;
+	private static TcpTestServer server;
 	//  ms each request is held up for (a slow recursion, UPDATE...)
 	private static volatile long slowRequest = 0;
 
@@ -75,7 +75,7 @@ public class TestTcpConnections {
 					+"ns1\tIN\tA\t10.0.0.53\n"
 					+"www\tIN\tA\t10.0.0.80\n");
 		}
-		server = new DnsServer() {
+		server = new TcpTestServer() {
 			@Override
 			public us.bringardner.parley.dns.Tsig.KeyRing getTsigKeys() {
 				//  called first thing for every request
@@ -101,28 +101,22 @@ public class TestTcpConnections {
 	/** A running TCP listener with the given limits; close() stops it. */
 	private static class Listener implements AutoCloseable {
 		final int port;
-		final Thread acceptor;
 
 		Listener(int maxConnections, int idleTimeoutMs) throws IOException {
 			this(maxConnections, idleTimeoutMs, TCPProsessor.DEFAULT_MAX_CONNECTIONS_PER_CLIENT);
 		}
 
 		Listener(int maxConnections, int idleTimeoutMs, int maxPerClient) throws IOException {
-			TCPProsessor.initTCPProsessor(0, 10, InetAddress.getLoopbackAddress(), 200, maxConnections, idleTimeoutMs,
-					maxPerClient, 1);
-			port = TCPProsessor.getLocalPort();
-			acceptor = new Thread(new TCPProsessor(server,0),"TestTCPAcceptor");
-			acceptor.setDaemon(true);
-			acceptor.start();
+			server.setMaxConnections(maxConnections);
+			server.setMaxIdleTime(idleTimeoutMs);
+			server.setMaxConnectionsPerClient(maxPerClient);
+			server.listen(InetAddress.getLoopbackAddress(), 0);
+			port = server.getLocalPort();
 		}
 
 		@Override
 		public void close() throws Exception {
-			DnsServer.setShutdown(true);
-			TCPProsessor.closeListener();
-			assertTrue(TCPProsessor.shutdownConnections(5000));
-			acceptor.join(5000);
-			DnsServer.setShutdown(false);
+			server.unlisten();
 		}
 	}
 
@@ -169,7 +163,7 @@ public class TestTcpConnections {
 			for(int i=0; i< 6; i++ ) {
 				idle.add(idleClient(l.port));
 			}
-			waitFor(() -> TCPProsessor.getActiveConnections() == 6, 3000);
+			waitFor(() -> server.getConnectionCount() == 6, 3000);
 			long start = System.currentTimeMillis();
 			Message r = query(l.port, "www.tcp.test");
 			assertEquals(1, r.getAnswerCount());
@@ -189,8 +183,8 @@ public class TestTcpConnections {
 				long took = System.currentTimeMillis()-start;
 				assertTrue(took >= 200 && took < 3000, "after about the idle timeout, took "+took);
 			}
-			waitFor(() -> TCPProsessor.getActiveConnections() == 0, 2000);
-			assertEquals(0, TCPProsessor.getActiveConnections());
+			waitFor(() -> server.getConnectionCount() == 0, 2000);
+			assertEquals(0, server.getConnectionCount());
 		}
 	}
 
@@ -222,15 +216,15 @@ public class TestTcpConnections {
 		try(Listener l = new Listener(2, 5000)) {
 			Socket a = idleClient(l.port);
 			Socket b = idleClient(l.port);
-			waitFor(() -> TCPProsessor.getActiveConnections() == 2, 3000);
-			long rejectedBefore = TCPProsessor.getRejected();
+			waitFor(() -> server.getConnectionCount() == 2, 3000);
+			long rejectedBefore = server.getRejected();
 			try(Socket c = idleClient(l.port)) {
 				assertTrue(closedByServer(c), "third connection is closed at once");
 			}
-			assertEquals(rejectedBefore+1, TCPProsessor.getRejected());
+			assertEquals(rejectedBefore+1, server.getRejected());
 
 			a.close();
-			waitFor(() -> TCPProsessor.getActiveConnections() == 1, 3000);
+			waitFor(() -> server.getConnectionCount() == 1, 3000);
 			assertEquals(1, query(l.port, "www.tcp.test").getAnswerCount(), "a freed slot serves again");
 			b.close();
 		}
@@ -244,12 +238,12 @@ public class TestTcpConnections {
 	@Test
 	public void freedSlotIsReusableAtOnce() throws Exception {
 		try(Listener l = new Listener(1, 5000)) {
-			long rejectedBefore = TCPProsessor.getRejected();
+			long rejectedBefore = server.getRejected();
 			for(int i=0; i < 300; i++ ) {
-				waitFor(() -> TCPProsessor.getActiveConnections() == 0, 3000);
+				waitFor(() -> server.getConnectionCount() == 0, 3000);
 				assertEquals(1, query(l.port, "www.tcp.test").getAnswerCount(), "query "+i);
 			}
-			assertEquals(rejectedBefore, TCPProsessor.getRejected(), "no connection rejected");
+			assertEquals(rejectedBefore, server.getRejected(), "no connection rejected");
 		}
 	}
 
@@ -257,12 +251,12 @@ public class TestTcpConnections {
 	public void shutdownClosesOpenConnections() throws Exception {
 		Listener l = new Listener(8, 30_000);
 		Socket s = idleClient(l.port);
-		waitFor(() -> TCPProsessor.getActiveConnections() == 1, 3000);
+		waitFor(() -> server.getConnectionCount() == 1, 3000);
 		long start = System.currentTimeMillis();
 		l.close();
 		assertTrue(closedByServer(s));
 		assertTrue(System.currentTimeMillis()-start < 5000, "did not wait for the 30s idle timeout");
-		assertEquals(0, TCPProsessor.getActiveConnections());
+		assertEquals(0, server.getConnectionCount());
 		s.close();
 	}
 
@@ -338,15 +332,15 @@ public class TestTcpConnections {
 	@Test
 	public void connectionsOverThePerClientLimitAreRejected() throws Exception {
 		try(Listener l = new Listener(8, 5000, 2)) {
-			assertEquals(2, TCPProsessor.getMaxConnectionsPerClient());
+			assertEquals(2, server.getMaxConnectionsPerClient());
 			Socket a = idleClient(l.port);
 			Socket b = idleClient(l.port);
-			waitFor(() -> TCPProsessor.getActiveConnections() == 2, 3000);
-			long rejectedBefore = TCPProsessor.getRejected();
+			waitFor(() -> server.getConnectionCount() == 2, 3000);
+			long rejectedBefore = server.getRejected();
 			try(Socket c = idleClient(l.port)) {
 				assertTrue(closedByServer(c), "a third connection from the same address is closed at once");
 			}
-			assertEquals(rejectedBefore+1, TCPProsessor.getRejected());
+			assertEquals(rejectedBefore+1, server.getRejected());
 			a.close();
 			b.close();
 		}
@@ -467,12 +461,12 @@ public class TestTcpConnections {
 	public void stopClosesTcp() throws Exception {
 		Listener l = new Listener(8, 30_000);
 		try(Socket s = idleClient(l.port)) {
-			waitFor(() -> TCPProsessor.getActiveConnections() == 1, 3000);
-			new DnsServer().stop();
+			waitFor(() -> server.getConnectionCount() == 1, 3000);
+			server.stop();
 			assertTrue(closedByServer(s));
 		} finally {
 			l.close();
 		}
-		assertEquals(-1, TCPProsessor.getLocalPort());
+		assertEquals(-1, server.getLocalPort());
 	}
 }

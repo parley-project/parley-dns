@@ -53,7 +53,7 @@ import us.bringardner.parley.dns.Message;
 import us.bringardner.parley.dns.RR;
 import us.bringardner.parley.dns.TestFiles;
 import us.bringardner.parley.dns.server.DnsServer;
-import us.bringardner.parley.dns.server.TCPProsessor;
+import us.bringardner.parley.dns.server.TcpTestServer;
 import us.bringardner.parley.dns.server.UDPProsessor;
 import us.bringardner.parley.dns.server.Zone;
 import us.bringardner.parley.files.FileSource;
@@ -73,9 +73,11 @@ public class TestNsLookupOffline {
 
 	private static int port;
 
+	private static TcpTestServer server;
+
 	@BeforeAll
 	public static void startServer() throws Exception {
-		DnsServer server = new DnsServer();
+		server = new TcpTestServer();
 		for(String f : new String[] {"nsl.test.txt", "1.10.in-addr.arpa.txt", "8.b.d.0.1.0.0.2.ip6.arpa.txt"}) {
 			server.addZone(new Zone(FIXTURES.getChild(f)));
 		}
@@ -83,13 +85,10 @@ public class TestNsLookupOffline {
 		port = freePort();
 		DnsServer.setShutdown(false);
 		UDPProsessor.initUDPProsessor(port, InetAddress.getLoopbackAddress(), 200);
-		TCPProsessor.initTCPProsessor(port, 5, InetAddress.getLoopbackAddress(), 200);
+		server.listen(InetAddress.getLoopbackAddress(), port);
 		Thread u = new Thread(new UDPProsessor(server,0),"TestNsLookupUDP");
 		u.setDaemon(true);
 		u.start();
-		Thread t = new Thread(new TCPProsessor(server,0),"TestNsLookupTCP");
-		t.setDaemon(true);
-		t.start();
 	}
 
 	/** A port that is free for both UDP and TCP. */
@@ -115,7 +114,7 @@ public class TestNsLookupOffline {
 		NsLookup.setErr(System.err);
 		NsLookup.setInteractive(null);
 		UDPProsessor.getSock().close();
-		TCPProsessor.closeListener();
+		server.unlisten();
 	}
 
 	static class Result {

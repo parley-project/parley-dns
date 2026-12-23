@@ -69,11 +69,9 @@ public class TestTsigServer {
 	private static final String SECRET = Base64.getEncoder().encodeToString("0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.US_ASCII));
 	private static final Tsig.KeyRing KEYS = Tsig.KeyRing.parse("xfr:hmac-sha256:"+SECRET+" other:hmac-sha256:"+SECRET);
 	private static FileSource dir;
-	private static DnsServer server;
+	private static TcpTestServer server;
 	private static int port;
 	private static Thread udp;
-	private static Thread tcp;
-
 	@BeforeAll
 	public static void start() throws Exception {
 		dir = TestFiles.newFolder(tmp, "tsig");
@@ -85,7 +83,7 @@ public class TestTsigServer {
 				w.write("h"+i+"\tIN\tTXT\t\"some text to make the transfer need several messages "+i+"\"\n");
 			}
 		}
-		server = new DnsServer();
+		server = new TcpTestServer();
 		server.addZone(new Zone(zone));
 		server.setRecursionAvailable(false);
 		server.setTsigKeys(KEYS);
@@ -104,21 +102,17 @@ public class TestTsigServer {
 		}
 		DnsServer.setShutdown(false);
 		UDPProsessor.initUDPProsessor(port, LOOPBACK, 200);
-		TCPProsessor.initTCPProsessor(port, 5, LOOPBACK, 2000);
+		server.listen(LOOPBACK, port);
 		udp = new Thread(new UDPProsessor(server,0),"TestTsigUDP");
 		udp.setDaemon(true);
 		udp.start();
-		tcp = new Thread(new TCPProsessor(server,0),"TestTsigTCP");
-		tcp.setDaemon(true);
-		tcp.start();
 	}
 
 	@AfterAll
 	public static void stop() throws Exception {
 		UDPProsessor.getSock().close();
-		TCPProsessor.closeListener();
+		server.unlisten();
 		udp.join(3000);
-		tcp.join(3000);
 	}
 
 	private static byte [] query(String name, int type, int id) {

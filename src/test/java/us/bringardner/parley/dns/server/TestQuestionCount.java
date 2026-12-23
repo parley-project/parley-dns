@@ -48,9 +48,8 @@ public class TestQuestionCount {
 
 	private static final InetAddress LOOPBACK = InetAddress.getLoopbackAddress();
 	private static FileSource dir;
-	private static DnsServer server;
+	private static TcpTestServer server;
 	private static Thread udp;
-	private static Thread tcp;
 	private static int udpPort;
 	private static int tcpPort;
 	private static String savedZoneDir;
@@ -71,7 +70,7 @@ public class TestQuestionCount {
 		savedMaster = System.getProperty(DnsServer.PROP_DEFAULT_ZONE);
 		System.setProperty(DnsServer.PROP_ZONE_DIR, dir.getAbsolutePath());
 		System.setProperty(DnsServer.PROP_DEFAULT_ZONE, "qc.test");
-		server = new DnsServer();
+		server = new TcpTestServer();
 		server.loadZones();
 		server.setRecursionAvailable(false);
 
@@ -84,11 +83,10 @@ public class TestQuestionCount {
 		udp.setDaemon(true);
 		udp.start();
 
-		TCPProsessor.initTCPProsessor(0, 10, LOOPBACK, 200, 8, 5000);
-		tcpPort = TCPProsessor.getLocalPort();
-		tcp = new Thread(new TCPProsessor(server,0),"TestQuestionCountTCP");
-		tcp.setDaemon(true);
-		tcp.start();
+		server.setMaxConnections(8);
+		server.setMaxIdleTime(5000);
+		server.listen(LOOPBACK, 0);
+		tcpPort = server.getLocalPort();
 	}
 
 	@AfterAll
@@ -96,9 +94,7 @@ public class TestQuestionCount {
 		DnsServer.setShutdown(true);
 		udp.join(3000);
 		UDPProsessor.getSock().close();
-		TCPProsessor.closeListener();
-		TCPProsessor.shutdownConnections(5000);
-		tcp.join(3000);
+		server.unlisten();
 		DnsServer.setShutdown(false);
 		restore(DnsServer.PROP_ZONE_DIR, savedZoneDir);
 		restore(DnsServer.PROP_DEFAULT_ZONE, savedMaster);

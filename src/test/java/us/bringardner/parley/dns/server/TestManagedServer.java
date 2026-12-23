@@ -24,6 +24,7 @@ import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.logging.testing.ErrorsExpected;
 import us.bringardner.parley.net.server.ListenerInfo;
 import us.bringardner.parley.net.server.ManagedServer;
+import us.bringardner.parley.net.server.ServerManager;
 
 /** The DNS server set up, started and stopped the way an administration tool does it. */
 @ErrorsExpected
@@ -57,6 +58,13 @@ public class TestManagedServer {
 		return ret;
 	}
 
+	/** How an administration tool finds it (META-INF/services) */
+	@Test
+	public void theServerManagerFindsIt() {
+		assertTrue(ServerManager.discover().stream()
+				.anyMatch(type -> type.getId().equals("DnsServer") && type.newServer() instanceof DnsServer));
+	}
+
 	@Test
 	public void namesAreTheDnsSettings() {
 		assertEquals("dns", server.getShortName());
@@ -88,7 +96,7 @@ public class TestManagedServer {
 				assertTrue(l.getPort() > 0, l.toString());
 				ports.add(l.getName());
 			}
-			assertEquals(List.of("udp", "tcp"), ports);
+			assertEquals(List.of("udp", "main"), ports);
 			assertEquals(0, server.getConnectionCount());
 			assertTrue(server.stop(10_000));
 			assertFalse(server.isRunning());

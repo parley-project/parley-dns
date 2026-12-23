@@ -52,7 +52,7 @@ import us.bringardner.parley.dns.Section;
 import us.bringardner.parley.dns.TestFiles;
 import us.bringardner.parley.dns.dnssec.DnssecKey;
 import us.bringardner.parley.dns.server.DnsServer;
-import us.bringardner.parley.dns.server.TCPProsessor;
+import us.bringardner.parley.dns.server.TcpTestServer;
 import us.bringardner.parley.dns.server.UDPProsessor;
 import us.bringardner.parley.files.FileSource;
 
@@ -70,10 +70,12 @@ public class TestValidatingResolver {
 	private static int port;
 	private static DnssecKey anchor;
 
+	private static TcpTestServer auth;
+
 	@BeforeAll
 	public static void start() throws Exception {
 		dir = TestFiles.newFolder(tmp, "vresolver");
-		DnsServer auth = new DnsServer();
+		auth = new TcpTestServer();
 		anchor = TestValidator.hierarchy(dir, auth);
 		for(int i=0; ; i++ ) {
 			try(DatagramSocket probe = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {
@@ -89,15 +91,12 @@ public class TestValidatingResolver {
 		}
 		DnsServer.setShutdown(false);
 		UDPProsessor.initUDPProsessor(port, InetAddress.getLoopbackAddress(), 200);
-		TCPProsessor.initTCPProsessor(port, 5, InetAddress.getLoopbackAddress(), 200);
+		auth.listen(InetAddress.getLoopbackAddress(), port);
 		for(int i=0; i < 2; i++ ) {
 			Thread u = new Thread(new UDPProsessor(auth, i), "TestVResolverUDP"+i);
 			u.setDaemon(true);
 			u.start();
 		}
-		Thread t = new Thread(new TCPProsessor(auth, 0), "TestVResolverTCP");
-		t.setDaemon(true);
-		t.start();
 	}
 
 	@AfterAll
@@ -107,7 +106,7 @@ public class TestValidatingResolver {
 		Resolver.reset();
 		Resolver.getCache().clear();
 		UDPProsessor.getSock().close();
-		TCPProsessor.closeListener();
+		auth.unlisten();
 	}
 
 	@BeforeEach

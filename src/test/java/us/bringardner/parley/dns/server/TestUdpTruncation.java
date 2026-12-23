@@ -161,7 +161,7 @@ public class TestUdpTruncation {
 			w.write(z.toString());
 		}
 
-		DnsServer server = new DnsServer();
+		TcpTestServer server = new TcpTestServer();
 		server.addZone(new Zone(zone));
 		server.setRecursionAvailable(false);
 
@@ -181,13 +181,10 @@ public class TestUdpTruncation {
 		}
 		DnsServer.setShutdown(false);
 		UDPProsessor.initUDPProsessor(port, InetAddress.getLoopbackAddress(), 200);
-		TCPProsessor.initTCPProsessor(port, 5, InetAddress.getLoopbackAddress(), 200);
+		server.listen(InetAddress.getLoopbackAddress(), port);
 		Thread u = new Thread(new UDPProsessor(server,0),"TestUDP");
 		u.setDaemon(true);
 		u.start();
-		Thread t = new Thread(new TCPProsessor(server,0),"TestTCP");
-		t.setDaemon(true);
-		t.start();
 	}
 
 	@AfterAll

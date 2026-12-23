@@ -4,9 +4,13 @@
 
 ### Changed (2026-12-23: `DnsServer` is a framework server)
 
-- **`DnsServer` extends parley-net's `AbstractNetServer`** (it extended `DnsBaseClass`), so it is a `Server` and a
-  `ManagedServer`: it describes its settings, takes them with `applySettings`, and reports its UDP and TCP ports.
-  `start`, `startAndWait`, `stop(timeout)` and `isRunning` are the framework's; `stopAndWait` still works.
+- **`DnsServer` extends parley-net's `ParleyServer`** (it extended `DnsBaseClass`). It is the TCP server itself, in
+  place of the one `TCPProsessor` made; `TCPProsessor` holds only what serves one connection. Its static methods and
+  `getTCPProsessors` are gone. It describes its settings, takes them with `applySettings`, reports its ports, and is
+  listed in `META-INF/services` so an administration tool finds it.
+- `initServer()` no longer opens the TCP port: `start` or `startAndWait` does. `stopAndWait` still works.
+- TCP settings are the server's now (`parley.dns.allowedClients`...); `parley.dns.tcp.allowedClients`,
+  `writeTimeout`, `keepAlive` and `reuseAddress` are still read.
 - The same `DnsServer` object can be started again after it stopped.
 
 ### Changed (2026-12-18: PrivateKeys is in parley-net)

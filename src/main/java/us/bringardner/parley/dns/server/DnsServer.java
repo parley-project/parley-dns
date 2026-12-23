@@ -41,6 +41,7 @@ import java.util.Map.Entry;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import us.bringardner.parley.core.util.AddressMatcher;
 import us.bringardner.parley.dns.Cname;
@@ -64,10 +65,9 @@ import us.bringardner.parley.core.setting.SettingDescriptor;
 import us.bringardner.parley.core.setting.SettingSections;
 import us.bringardner.parley.core.setting.SettingType;
 import us.bringardner.parley.files.FileSource;
-import us.bringardner.parley.net.server.AbstractNetServer;
+import us.bringardner.parley.core.hub.HubListener;
+import us.bringardner.parley.net.server.ParleyServer;
 import us.bringardner.parley.net.server.ListenerInfo;
-import us.bringardner.parley.net.server.ParleyConnection;
-import us.bringardner.parley.net.server.SessionState;
 import us.bringardner.parley.files.FileSourceFactory;
 import us.bringardner.parley.files.IRandomAccessStream;
 import us.bringardner.parley.net.server.IDomainList;
@@ -78,7 +78,7 @@ import us.bringardner.parley.net.server.PropertiesDomainList;
  * Creation date: (8/26/2001 5:26:49 AM)
  * @author Tony Bringardner
  */
-public class DnsServer extends AbstractNetServer
+public class DnsServer extends ParleyServer
 {
 	public static final String PROP_DEFAULT_ZONE = "parley.dns.masterZone";
 	public static final String PROP_DNS_PROPERTIES = "parley.dns.configFile";
@@ -333,7 +333,8 @@ public class DnsServer extends AbstractNetServer
 	public int getTcpProcCount() {
 		return TCPProcCount;
 	}	
-	private TCPProsessor [] TCPProcs;
+	//  True while what initServer() started is there to be stopped
+	private volatile boolean servicesUp = false;
 	private String defaultZoneName;
 	private FileSource zoneDir;
 
@@ -346,6 +347,44 @@ public class DnsServer extends AbstractNetServer
 		setPropertyPrefix("parley.dns");
 		setName("DNS-Server");
 		setDaemon(true);
+		//  the TCP side; initServer() sets the port, address and limits from the DNS settings
+		setProcessorFactory(() -> new TCPProsessor.ConnectionProcessor(this));
+		setMaxConnectionsPerClient(TCPProsessor.DEFAULT_MAX_CONNECTIONS_PER_CLIENT);
+		setTcpNoDelay(true);
+		//  no busy message on the DNS port: a refused connection is just closed
+		setServerBusyMessage(null);
+	}
+
+	@Override
+	protected int getDefaultMaxConnections() {
+		return TCPProsessor.DEFAULT_MAX_CONNECTIONS;
+	}
+
+	@Override
+	protected long getDefaultMaxIdleTime() {
+		return TCPProsessor.DEFAULT_IDLE_TIMEOUT;
+	}
+
+	//  TCP connections closed at once because there were too many
+	private final AtomicLong rejected = new AtomicLong();
+
+	@Override
+	protected Admission admit(InetAddress client, Object remote) {
+		Admission ret = super.admit(client, remote);
+		if( ret != Admission.ADMITTED ) {
+			rejected.incrementAndGet();
+		}
+		return ret;
+	}
+
+	@Override
+	public byte[] getBusyReply(HubListener listener) {
+		return new byte[0];
+	}
+
+	/** TCP connections closed at once because maxConnections (or maxConnectionsPerClient) were already open. */
+	public long getRejected() {
+		return rejected.get();
 	}
 
 	/*
@@ -402,10 +441,12 @@ public class DnsServer extends AbstractNetServer
 	 */
 	public void awaitStarted(long timeoutMs) throws IOException, InterruptedException {
 		java.util.concurrent.CountDownLatch latch = startLatch;
-		if( timeoutMs <= 0 ) {
-			latch.await();
-		} else if( !latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) ) {
-			throw new IOException("DNS server did not start within "+timeoutMs+" ms");
+		long end = timeoutMs <= 0 ? Long.MAX_VALUE : System.currentTimeMillis()+timeoutMs;
+		//  serving is isRunning(); the latch opens when the start has failed
+		while( !isRunning() && !latch.await(10, TimeUnit.MILLISECONDS) ) {
+			if( System.currentTimeMillis() > end ) {
+				throw new IOException("DNS server did not start within "+timeoutMs+" ms");
+			}
 		}
 		StartupException ex = startupFailure;
 		if( ex != null ) {
@@ -415,13 +456,6 @@ public class DnsServer extends AbstractNetServer
 
 	public java.util.Date getStartTime() {
 		return startTime;
-	}
-
-	/**
-	 * Find the closest Zone that matches this Question (Section)
-	 **/
-	public TCPProsessor [] getTCPProsessors() {
-		return TCPProcs;
 	}
 
 	/**
@@ -541,6 +575,7 @@ public class DnsServer extends AbstractNetServer
 			zoneCutReferrals = refs.trim().toLowerCase().startsWith("t");
 		}
 
+		servicesUp = true;
 		UDPProcs = new UDPProsessor[UDPProcCount];
 		Thread t = null;
 		log("UDP bindAddress = "+udpAddress+":"+udpPort+" timeout="+udpTimeout+" maxResponse="+UDPProsessor.getMaxResponseSize());
@@ -555,9 +590,7 @@ public class DnsServer extends AbstractNetServer
 			t.start();
 		}
 
-		//  ---- TCP
-		//  One TCPProsessor runs the NioServer; TCPProcCount is its reactor count
-		TCPProcs = new TCPProsessor[1];
+		//  ---- TCP: the server's own listener, opened by ParleyServer.run()
 		int tcpPort = intProperty(PROP_TCP_PORT, dnsPort);
 		servingTcpPort = tcpPort;
 		int backlog = intProperty(PROP_TCP_BACKLOG, 10);
@@ -566,24 +599,20 @@ public class DnsServer extends AbstractNetServer
 		if( (tmp=stringProperty(PROP_TCP_BIND_ADDRESS)) != null) {
 			tcpAddress = createBindAddress(tmp);
 		}
-		int tcpTimeout = durationProperty(PROP_TCP_TIMEOUT, alltimeout);
 		int tcpMaxConnections = intProperty(PROP_TCP_MAX_CONNECTIONS, TCPProsessor.DEFAULT_MAX_CONNECTIONS);
 		int tcpIdleTimeout = durationProperty(PROP_TCP_IDLE_TIMEOUT, TCPProsessor.DEFAULT_IDLE_TIMEOUT);
 		int tcpMaxPerClient = intProperty(PROP_TCP_MAX_CONNECTIONS_PER_CLIENT, TCPProsessor.DEFAULT_MAX_CONNECTIONS_PER_CLIENT);
+		//  (super: these are the TCP values, the port and bind address settings are UDP's too)
+		super.setPort(tcpPort);
+		super.setBindAddr(tcpAddress);
+		setBacklog(backlog);
+		setMaxConnections(tcpMaxConnections > 0 ? tcpMaxConnections : TCPProsessor.DEFAULT_MAX_CONNECTIONS);
+		setMaxConnectionsPerClient(Math.max(0, tcpMaxPerClient));
+		setMaxIdleTime(tcpIdleTimeout > 0 ? tcpIdleTimeout : TCPProsessor.DEFAULT_IDLE_TIMEOUT);
 
-		log("TCP bindAddress = "+tcpAddress+":"+tcpPort+" backlog="+backlog+" timeout="+tcpTimeout
+		log("TCP bindAddress = "+tcpAddress+":"+tcpPort+" backlog="+backlog
 				+" maxConnections="+tcpMaxConnections+" maxConnectionsPerClient="+tcpMaxPerClient
-				+" idleTimeout="+tcpIdleTimeout+" reactors="+TCPProcCount);
-		TCPProsessor.initTCPProsessor(tcpPort,backlog,tcpAddress,tcpTimeout,tcpMaxConnections,tcpIdleTimeout,
-				tcpMaxPerClient,TCPProcCount,this);
-
-		for(int i=0; i< TCPProcs.length; i++ ) {
-			TCPProcs[i] = new TCPProsessor(this,i);
-			t = new Thread(TCPProcs[i]);
-			t.setName("TCPProc"+i);
-			workers.add(t);
-			t.start();
-		}
+				+" idleTimeout="+tcpIdleTimeout);
 
 		//  the resolver (one per JVM) with this server's settings: its configuration, or the system properties
 		us.bringardner.parley.dns.resolve.Resolver.initResolver(settings(), getFileSourceFactory());
@@ -948,11 +977,22 @@ public class DnsServer extends AbstractNetServer
 	//  What an application set on this server (applySettings): used before the system properties and settings files
 	private final Map<String, String> given = new ConcurrentHashMap<String, String>();
 
+	private static final String TCP_PREFIX = "parley.dns.tcp.";
+	private static final java.util.Set<String> TCP_PREFIXED = java.util.Set.of("parley.dns.allowedClients",
+			"parley.dns.writeTimeout", "parley.dns.keepAlive", "parley.dns.reuseAddress");
+
 	@Override
 	public String getProperty(String name, String defaultValue) {
 		//  (null while the super class is being constructed)
 		String ret = given == null || name == null ? null : given.get(name);
-		return ret != null ? ret : super.getProperty(name, defaultValue);
+		if( ret == null ) {
+			ret = super.getProperty(name, null);
+		}
+		//  the TCP listener was a server of its own, with the prefix parley.dns.tcp
+		if( ret == null && name != null && TCP_PREFIXED.contains(name) ) {
+			ret = super.getProperty(TCP_PREFIX+name.substring("parley.dns.".length()), null);
+		}
+		return ret != null ? ret : defaultValue;
 	}
 
 	private void give(String name, String value) {
@@ -1797,45 +1837,74 @@ public class DnsServer extends AbstractNetServer
 	}
 
 
+	/**
+	 * Start what is DNS's own (zones, UDP, resolver, maintenance), then run the TCP side
+	 * ({@link ParleyServer#run()}) until the server is stopped.
+	 */
+	@Override
 	public void run() {
-		
 		//  A failure to start is reported to awaitStarted() (main() turns it into
 		//  the process exit code). This used to call System.exit() here when
 		//  started stand-alone, which also ended any program or test run that
 		//  embedded the server.
 		try {
-			initServer();
+			startServices();
 		} catch (Throwable e1) {
 			failedToStart(new StartupException("Can't init server: "+e1, e1, -1));
 			return;
 		}
-
-		running = true;
-		setState("Running Enter");
-
-		if( !running || isShutdown() ) {
-			//  stopped while starting
+		if( isStopping() || isShutdown() ) {
 			failedToStart(new StartupException("Stopped while starting", null, -2));
 			return;
 		}
-		startedAt = System.currentTimeMillis();
-		startLatch.countDown();
-		if( running && !isShutdown() ) {
-			startMaintenance();
-		}
+		setState("Running");
 		try {
-			while( running && !isShutdown() ) {
-				setState("Running");
-				try {
-					Thread.sleep(1000);
-				} catch(InterruptedException ex) {
-					//  stop()
+			super.run();
+		} finally {
+			Throwable error = getStartupError();
+			stopServices();
+			if( error != null ) {
+				startupFailure = new StartupException("Can't open the TCP port: "+error, error, -1);
+				startLatch.countDown();
+			}
+			setState("Running Exit");
+		}
+	}
+
+	/** Start everything but the TCP listener. */
+	protected void startServices() throws IOException {
+		initServer();
+		startedAt = System.currentTimeMillis();
+		startMaintenance();
+	}
+
+	/** Stop everything startServices() started. It does nothing when there is nothing to stop. */
+	protected synchronized void stopServices() {
+		java.util.concurrent.ScheduledExecutorService m = maintenance;
+		stopMaintenance();
+		try {
+			if( m != null ) {
+				//  a reload or re-sign in progress finishes first
+				m.awaitTermination(10, TimeUnit.SECONDS);
+			}
+			if( servicesUp ) {
+				servicesUp = false;
+				closeListeners();
+				ZoneNotifier n = notifier;
+				if( n != null ) {
+					n.shutdown();
+				}
+				SecondaryZones sec = secondaries;
+				if( sec != null ) {
+					sec.shutdown();
+				}
+				for(Thread w : workers) {
+					w.join(5000);
 				}
 			}
-		} finally {
-			stopMaintenance();
-			running = false;
-			setState("Running Exit");
+			Resolver.shutDown();
+		} catch(InterruptedException ie) {
+			Thread.currentThread().interrupt();
 		}
 	}
 
@@ -1908,18 +1977,9 @@ public class DnsServer extends AbstractNetServer
 	private void failedToStart(StartupException ex) {
 		logError(ex.getMessage(), ex.getCause());
 		setState("Failed to start");
-		running = false;
 		startupError = ex;
 		try {
-			closeListeners();
-			TCPProsessor.shutdownConnections(2000);
-			for(Thread w : workers) {
-				w.join(5000);
-			}
-			workers.clear();
-			Resolver.shutDown();
-		} catch(InterruptedException ie) {
-			Thread.currentThread().interrupt();
+			stopServices();
 		} catch(RuntimeException re) {
 			logError("Error cleaning up after a failed start", re);
 		} finally {
@@ -1929,15 +1989,14 @@ public class DnsServer extends AbstractNetServer
 	}
 
 	/**
-	 * Close the UDP and TCP listening sockets. Their threads end when the socket
-	 * is closed, without setting the (JVM wide) shutdown flag.
+	 * Close the UDP socket. Its threads end when the socket is closed, without
+	 * setting the (JVM wide) shutdown flag.
 	 */
 	private static void closeListeners() {
 		java.net.DatagramSocket udp = UDPProsessor.getSock();
 		if( udp != null ) {
 			udp.close();
 		}
-		TCPProsessor.closeListener();
 	}
 
 	/**
@@ -1978,7 +2037,6 @@ public class DnsServer extends AbstractNetServer
 		setShutdown(false);
 		//  initServer() does nothing while the processors of an earlier start are there
 		UDPProcs = null;
-		TCPProcs = null;
 		workers.clear();
 		startupError = null;
 		startupFailure = null;
@@ -2841,7 +2899,8 @@ public class DnsServer extends AbstractNetServer
 
 	/** The TCP port it serves, once started */
 	public int getTcpPort() {
-		return servingTcpPort;
+		int ret = getLocalPort();
+		return ret > 0 ? ret : servingTcpPort;
 	}
 
 	/** The names of the TSIG keys that may send dynamic updates */
@@ -3386,16 +3445,8 @@ public class DnsServer extends AbstractNetServer
 	@Override
 	public void stop() 	{
 		unregisterManagement();
-		running = false;
 		shutdown = true;
 		super.stop();
-		//  TCP (NioServer) doesn't watch the shutdown flag: stop accepting and close connections
-		TCPProsessor.closeListener();
-		Thread t = thread;
-		if( t != null && t != Thread.currentThread() ) {
-			t.interrupt();
-		}
-		Resolver.shutDown();
 	}
 
 	/** The same as {@link #stop(long)}. */
@@ -3405,36 +3456,31 @@ public class DnsServer extends AbstractNetServer
 
 	/**
 	 * Stop the server and wait (up to timeoutMs in total) for the threads it
-	 * started to finish. The listening sockets are closed so threads blocked
-	 * in receive()/accept() wake up at once instead of after their socket
-	 * timeout (stop() alone left them running for up to that long, and they
-	 * kept serving if the shutdown flag was cleared in the meantime).
+	 * started to finish.
 	 *
-	 * @param interrupt not used: stop() always interrupts the server's thread
+	 * @param timeoutMs 0 for as long as it takes
+	 * @param interrupt true to interrupt the server's thread as well
 	 * @return true if every thread finished in time
 	 */
 	@Override
 	public boolean stop(long timeoutMs, boolean interrupt) throws InterruptedException {
-		//  0 is as long as it takes
 		long deadline = System.currentTimeMillis()+(timeoutMs > 0 ? timeoutMs : TimeUnit.DAYS.toMillis(1));
 		stop();
-		java.util.concurrent.ScheduledExecutorService m = maintenance;
-		stopMaintenance();
-		if( m != null ) {
-			//  a reload or re-sign in progress finishes first
-			m.awaitTermination(Math.max(1, deadline-System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+		Thread t = thread;
+		boolean ret = true;
+		if( t != null && t.isAlive() ) {
+			//  its run() stops everything
+			if( interrupt ) {
+				t.interrupt();
+			}
+			if( t != Thread.currentThread() ) {
+				t.join(Math.max(1, deadline-System.currentTimeMillis()));
+				ret = !t.isAlive();
+			}
+		} else if( servicesUp ) {
+			//  initServer() was called without starting the server
+			stopServices();
 		}
-		closeListeners();
-		ZoneNotifier n = notifier;
-		if( n != null ) {
-			n.shutdown();
-		}
-		SecondaryZones sec = secondaries;
-		if( sec != null ) {
-			sec.shutdown();
-		}
-		long remaining = deadline - System.currentTimeMillis();
-		boolean ret = TCPProsessor.shutdownConnections(Math.max(1, remaining));
 		for(Thread w : workers) {
 			long left = deadline - System.currentTimeMillis();
 			if( left > 0 ) {
@@ -3442,19 +3488,8 @@ public class DnsServer extends AbstractNetServer
 			}
 			ret &= !w.isAlive();
 		}
-		long left = deadline - System.currentTimeMillis();
-		ret &= Resolver.awaitShutdown(Math.max(1, left));
-		Thread t = thread;
-		if( t != null && t != Thread.currentThread() ) {
-			left = deadline - System.currentTimeMillis();
-			if( left > 0 ) {
-				t.join(left);
-			}
-			ret &= !t.isAlive();
-		}
-		java.util.concurrent.ScheduledExecutorService still = maintenance;
-		ret &= m == null || m.isTerminated();
-		ret &= still == null;
+		ret &= Resolver.awaitShutdown(Math.max(1, deadline - System.currentTimeMillis()));
+		ret &= maintenance == null;
 		return ret;
 	}
 
@@ -3465,48 +3500,19 @@ public class DnsServer extends AbstractNetServer
 		return "dns";
 	}
 
-	/** @return the TCP port the server is listening on, or -1 when it is not */
-	@Override
-	public int getLocalPort() {
-		return isRunning() ? TCPProsessor.getLocalPort() : -1;
-	}
-
-	@Override
-	public int getConnectionCount() {
-		return isRunning() ? TCPProsessor.getActiveConnections() : 0;
-	}
-
-	/** Nothing: DNS has no sessions. The TCP listener looks after its own connections. */
-	@Override
-	public void sessionClosed(SessionState session) {
-	}
-
-	/** The TCP connections; UDP has none. */
-	@Override
-	public List<ParleyConnection> getConnectionList() {
-		return isRunning() ? TCPProsessor.getConnectionList() : Collections.<ParleyConnection>emptyList();
-	}
-
+	/** The TCP ports, and the UDP one. */
 	@Override
 	public List<ListenerInfo> getListenerInfo() {
 		List<ListenerInfo> ret = new ArrayList<ListenerInfo>();
 		if( isRunning() ) {
 			java.net.DatagramSocket udp = UDPProsessor.getSock();
 			if( udp != null && !udp.isClosed() ) {
-				ret.add(new ListenerInfo("udp", addressText(udp.getLocalAddress()), udp.getLocalPort(), false, true, 0, 0));
+				InetAddress a = udp.getLocalAddress();
+				ret.add(new ListenerInfo("udp", a.isAnyLocalAddress() ? "*" : a.getHostAddress(), udp.getLocalPort(), false, true, 0, 0));
 			}
-			int tcp = TCPProsessor.getLocalPort();
-			if( tcp > 0 ) {
-				ret.add(new ListenerInfo("tcp", addressText(TCPProsessor.getBindAddress()), tcp, false, true,
-						getIntProperty(PROP_TCP_MAX_CONNECTIONS, TCPProsessor.DEFAULT_MAX_CONNECTIONS),
-						TCPProsessor.getActiveConnections()));
-			}
+			ret.addAll(super.getListenerInfo());
 		}
 		return ret;
-	}
-
-	private static String addressText(InetAddress address) {
-		return address == null || address.isAnyLocalAddress() ? "*" : address.getHostAddress();
 	}
 
 	// ------------------------------------------------------------------ settings
