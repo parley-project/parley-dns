@@ -122,15 +122,15 @@ public class DnsServer extends ParleyServer
 	 */
 	public static final String PROP_FILE_SOURCE = "parley.dns.fileSource";
 	/**
-	 * The DNS folder (default {@value #DEFAULT_DNS_DIR}), on the server's file system
-	 * ({@link #PROP_FILE_SOURCE}) or a {@code filesource:} URL: the root hints are in it, and the
-	 * relative paths of {@link #PROP_TSIG_KEY_FILE} and {@code parley.dns.dnssecTrustAnchors} are
-	 * under it.
+	 * The folder of the server's own files (default: the data store): the root hints are in it, and the relative paths
+	 * of {@link #PROP_TSIG_KEY_FILE} and {@code parley.dns.dnssecTrustAnchors} are under it. A path on the server's file
+	 * system ({@link #PROP_FILE_SOURCE}) or a {@code filesource:} URL; a relative path, here and in every other setting
+	 * that names a file, is in the data store ({@code parley.dns.dataStore}), which the server can't start without.
 	 */
 	public static final String PROP_DNS_DIR = "parley.dns.dnsDir";
 	/**
-	 * The folder of the zone files, &lt;domain&gt;.txt (default {@code zones}, in the working
-	 * directory), on the server's file system ({@link #PROP_FILE_SOURCE}) or a {@code filesource:} URL.
+	 * The folder of the zone files, &lt;domain&gt;.txt (default {@code zones}, in the data
+	 * store), on the server's file system ({@link #PROP_FILE_SOURCE}) or a {@code filesource:} URL.
 	 */
 	public static final String PROP_ZONE_DIR = "parley.dns.zoneDir";
 	/** Addresses / networks allowed to transfer zones (AXFR), e.g. "192.0.2.2, 10.0.0.0/8". Default: none. */
@@ -244,6 +244,10 @@ public class DnsServer extends ParleyServer
 
 	//  Directory where all DNS info is stored
 	private FileSource dnsDir;
+	//  Where the server keeps its files (see openStore), and what it was told about it on this object
+	private volatile FileSource store;
+	private volatile FileSource givenStore;
+	private volatile String storeText;
 
 	//  The file system of the server's files (parley.dns.fileSource): made once, see getFileSourceFactory
 	private volatile FileSourceFactory fileSourceFactory;
@@ -535,6 +539,7 @@ public class DnsServer extends ParleyServer
 
 		String tmp = null;
 
+		store = openStore();
 		initFromProperties();
 		if(!dnsDir.exists()) {
 			throw new IOException("The DNS folder "+dnsDir+" ("+PROP_DNS_DIR+") doesn't exist");
@@ -615,7 +620,7 @@ public class DnsServer extends ParleyServer
 				+" idleTimeout="+tcpIdleTimeout);
 
 		//  the resolver (one per JVM) with this server's settings: its configuration, or the system properties
-		us.bringardner.parley.dns.resolve.Resolver.initResolver(settings(), getFileSourceFactory());
+		us.bringardner.parley.dns.resolve.Resolver.initResolver(settings(), getFileSourceFactory(), dnsDir);
 
 
 		log("JDns Server init Complete");
@@ -891,7 +896,8 @@ public class DnsServer extends ParleyServer
 	private void initFromProperties() {
 		String tmp = null;
 		try {
-			dnsDir = file(getProperty(PROP_DNS_DIR,DEFAULT_DNS_DIR));
+			String folder = stringProperty(PROP_DNS_DIR);
+			dnsDir = folder == null ? store : file(folder);
 			Tsig.KeyRing keys = Tsig.KeyRing.parse(stringProperty(PROP_TSIG_KEYS));
 			String keyFile = stringProperty(PROP_TSIG_KEY_FILE);
 			if( keyFile != null ) {
@@ -1047,9 +1053,44 @@ public class DnsServer extends ParleyServer
 		return ret;
 	}
 
-	/** The file a setting names: a filesource: URL (its own file system) or a path on the server's. */
+	/**
+	 * The file a setting names: a filesource: URL (its own file system), an absolute path on the server's, or a
+	 * relative path in the data store.
+	 */
 	private FileSource file(String value) throws IOException {
-		return getFileSourceFactory().resolve(value);
+		FileSource root = store;
+		return root == null ? getFileSourceFactory().resolve(value) : DnsFiles.resolve(getFileSourceFactory(), root, value);
+	}
+
+	@Override
+	public void setDataStore(FileSource dataStore) {
+		super.setDataStore(dataStore);
+		givenStore = dataStore;
+	}
+
+	@Override
+	public void setDataStoreLocation(String location) {
+		super.setDataStoreLocation(location);
+		storeText = location == null || location.trim().isEmpty() ? null : location.trim();
+	}
+
+	/**
+	 * The data store, which a DNS server can't start without. initServer() reads files before the server framework
+	 * opens it, so it is opened here, from the same settings.
+	 */
+	private FileSource openStore() throws IOException {
+		FileSource ret = givenStore;
+		if( ret == null ) {
+			String text = storeText != null ? storeText : getInheritedProperty(PROPERTY_DATA_STORE);
+			if( text == null || text.trim().isEmpty() ) {
+				throw new IOException("A DNS server needs a data store: set "+propertyName(PROPERTY_DATA_STORE)+" to the folder that holds its files");
+			}
+			ret = FileSource.of(text.trim());
+		}
+		if( !ret.isDirectory() ) {
+			throw new IOException("The data store "+FileSourceFactory.safe(ret.getAbsolutePath())+" ("+propertyName(PROPERTY_DATA_STORE)+") isn't a folder");
+		}
+		return ret;
 	}
 
 	/** The zone files in zoneDir (*.txt, not hidden); null if there is no such folder. */
@@ -3540,8 +3581,8 @@ public class DnsServer extends ParleyServer
 		ret.add(number(PROP_TCP_BACKLOG, s, "TCP listen backlog", "How many connections may wait to be accepted.", "10").min(0).advanced(true).build());
 
 		s = SettingSections.STORAGE;
-		ret.add(path(PROP_DNS_DIR, s, "DNS folder", "Holds the root hints and key files. It has to exist.").defaultValue(DEFAULT_DNS_DIR).build());
-		ret.add(path(PROP_ZONE_DIR, s, "Zone folder", "The folder of the zone files, <domain>.txt.").defaultValue("zones").build());
+		ret.add(path(PROP_DNS_DIR, s, "DNS folder", "Holds the root hints and key files. Empty: the data store. A relative path is in the data store.").build());
+		ret.add(path(PROP_ZONE_DIR, s, "Zone folder", "The folder of the zone files, <domain>.txt. A relative path is in the data store.").defaultValue("zones").build());
 		ret.add(text(PROP_DEFAULT_ZONE, s, "Primary domain", "The master zone's name.").build());
 		ret.add(path(PROP_SHARED_ZONE, s, "Shared zone file", "A zone served under every listed domain.").build());
 		ret.add(text(PROP_DOMAIN_LIST, s, "Domain list class", "The class that lists the domains served from the shared zone.").advanced(true).build());

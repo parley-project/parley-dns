@@ -449,9 +449,18 @@ public class Resolver  extends DnsBaseClass
 		if( (dnsDirName=prop.getProperty(DnsServer.PROP_DNS_DIR)) == null ) {
 			dnsDirName = DnsServer.DEFAULT_DNS_DIR;
 		}
-		FileSource dnsDir = files.resolve(dnsDirName);
+		initResolver(prop, files, files.resolve(dnsDirName));
+	}
 
-
+	/**
+	 * The same, with the folder already found (a DNS server's may be in its data store).
+	 *
+	 * @param prop the settings (parley.dns.*)
+	 * @param files the file system of the settings' paths
+	 * @param dnsDir the folder of the root hints and of a relative {@link #PROP_DNSSEC_TRUST_ANCHORS}
+	 * @since 2.0.0
+	 */
+	public static void initResolver(Properties prop, FileSourceFactory files, FileSource dnsDir) throws IOException	{
 		FileSource f = dnsDir.getChild(ROOT_HINTS_FILE);
 
 

@@ -2,6 +2,14 @@
 
 ## parley-dns 2.0.0 (unreleased)
 
+### Changed (2026-12-23: a DNS server keeps its files in its data store)
+
+- **`DnsServer` doesn't start without a data store** (`parley.dns.dataStore`). An
+  administration tool gives it one; a server run on its own must be told.
+- **Relative paths are in the data store**, no longer in the working folder: the DNS folder, zone folder, DNSSEC key
+  folder, shared zone, domain list file and UDP dump file. Full paths and `filesource:` URLs are used as written.
+- **`parley.dns.dnsDir` defaults to the data store**, no longer `/data/services/dns/config`.
+
 ### Changed (2026-12-23: `DnsServer` is a framework server)
 
 - **`DnsServer` extends parley-net's `ParleyServer`** (it extended `DnsBaseClass`). It is the TCP server itself, in
