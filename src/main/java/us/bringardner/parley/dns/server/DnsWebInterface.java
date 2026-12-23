@@ -36,7 +36,7 @@ import us.bringardner.parley.net.server.WebInterface;
  * <li>{@code GET /shared}; {@code POST /shared/add}, {@code change}, {@code delete}, as for a zone</li>
  * </ul>
  */
-final class DnsWebInterface implements WebInterface {
+class DnsWebInterface implements WebInterface {
 
 	private static final int CLASS_ANY = 255;
 	private static final int CLASS_NONE = 254;
@@ -65,6 +65,11 @@ final class DnsWebInterface implements WebInterface {
 
 	@Override
 	public String call(String method, String path, String body, String user) {
+		// the JSON implementation is found through the context class loader: this server's, which sees it also when
+		// the server came from a plugin folder and the thread that calls did not
+		Thread thread = Thread.currentThread();
+		ClassLoader callers = thread.getContextClassLoader();
+		thread.setContextClassLoader(DnsWebInterface.class.getClassLoader());
 		try {
 			return PlainJson.write(answer(method, path == null ? "" : path, body, from(user)));
 		} catch (IOException e) {
@@ -77,6 +82,8 @@ final class DnsWebInterface implements WebInterface {
 			}
 			server.logError("The web request " + method + " " + path + " failed", e);
 			throw new IllegalStateException("The request failed, see the DNS server's log: " + e);
+		} finally {
+			thread.setContextClassLoader(callers);
 		}
 	}
 

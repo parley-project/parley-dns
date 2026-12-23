@@ -22,7 +22,7 @@ import us.bringardner.parley.files.FileSource;
  * it replaces as {@code <file>.previous}, and is refused when the file changed while it was being made (edited by hand
  * meanwhile), so nothing is lost.
  */
-final class ZoneEditor {
+class ZoneEditor {
 
 	private static final System.Logger LOG = System.getLogger(ZoneEditor.class.getName());
 

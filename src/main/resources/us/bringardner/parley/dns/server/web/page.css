@@ -7,12 +7,15 @@
 .parley-dns .facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; }
 .parley-dns .facts dd { margin: 0; }
 .parley-dns .message { border: 1px solid var(--accent, #967b28); border-radius: 4px; padding: 6px 10px; }
-.parley-dns .message.bad, .parley-dns button.danger { color: var(--bad, #8b1a1a); border-color: var(--bad, #8b1a1a); }
+.parley-dns .message.bad { color: var(--bad, #8b1a1a); border-color: var(--bad, #8b1a1a); }
+/* no weight, so that a host that styles its own danger buttons keeps its look */
+:where(.parley-dns button.danger) { color: var(--bad, #8b1a1a); border-color: var(--bad, #8b1a1a); }
 .parley-dns [hidden] { display: none; }
 .parley-dns .wrap { overflow-x: auto; }
 .parley-dns table { width: 100%; border-collapse: collapse; }
 .parley-dns th, .parley-dns td { text-align: left; vertical-align: top; padding: 4px 8px; border-bottom: 1px solid var(--accent, #967b28); }
 .parley-dns td.actions { white-space: nowrap; }
+.parley-dns td.actions button { margin-top: 0; }
 .parley-dns td.actions button + button { margin-left: 4px; }
 .parley-dns tr.inherited td { opacity: 0.72; }
 .parley-dns-dialog { background: var(--field, #fff); color: var(--field-text, #000); border: 1px solid var(--accent, #967b28); border-radius: 6px; width: min(36em, 92vw); }
