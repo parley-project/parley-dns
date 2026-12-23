@@ -2,6 +2,15 @@
 
 ## parley-dns 2.0.0 (unreleased)
 
+### Added (2026-12-23: a DNS server has a web page for its records)
+
+- **`DnsServer.getWebInterface()`** (parley-net's `WebInterface`): the zones and their records, the shared zone, and a
+  new zone that inherits it. A web application such as parley-server-admin shows it.
+- A record changed there is applied as a dynamic update is (journaled, the serial raised, secondaries told), without a
+  TSIG key: the host has decided who may make it, and the user's name is in the journal and the log.
+- The shared zone's file and a new zone's file are written by the server.
+- **New dependency: parley-json-api**, with parley-json at run time.
+
 ### Changed (2026-12-23: a DNS server keeps its files in its data store)
 
 - **`DnsServer` doesn't start without a data store** (`parley.dns.dataStore`). An

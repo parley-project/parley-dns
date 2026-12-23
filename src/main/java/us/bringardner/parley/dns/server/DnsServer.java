@@ -1666,6 +1666,12 @@ public class DnsServer extends ParleyServer
 		javax.management.ObjectName register(Object bean) throws javax.management.JMException;
 	}
 
+	/** The page for this server's zones and records, see {@link DnsWebInterface} */
+	@Override
+	public us.bringardner.parley.net.server.WebInterface getWebInterface() {
+		return new DnsWebInterface(this);
+	}
+
 	/** The management bean ({@link DnsServerMXBean}) for this server, to register with any MBean server */
 	public Object managementBean() throws javax.management.NotCompliantMBeanException {
 		return new javax.management.StandardMBean(new DnsServerManagement(this), DnsServerMXBean.class, true);
@@ -2752,18 +2758,7 @@ public class DnsServer extends ParleyServer
 			ret.setResponseCodeRefused();
 			return ret;
 		}
-		SecondaryZones sec = secondaries;
-		if( sec != null && sec.find(zs.getName()) != null ) {
-			//  A secondary zone is changed at its primary (and comes here with the next transfer)
-			log(() -> "UPDATE of "+zs.getName()+" from "+req.getClient()+" refused: "+sec.find(zs.getName()).getName()
-					+" is a secondary zone; send the update to its primary, "+sec.getPrimary());
-			ret.setResponseCodeRefused();
-			return ret;
-		}
-		String catalog = catalogZoneName;
-		if( catalog != null && catalog.equalsIgnoreCase(stripDot(zs.getName())) ) {
-			//  made by the server from the zones it serves
-			log(() -> "UPDATE of "+zs.getName()+" from "+req.getClient()+" refused: it is the catalog zone, which the server makes from the zones it serves");
+		if( refusedZone(zs.getName(), String.valueOf(req.getClient())) != null ) {
 			ret.setResponseCodeRefused();
 			return ret;
 		}
@@ -2773,18 +2768,73 @@ public class DnsServer extends ParleyServer
 			ret.setResponseCodeRefused();
 			return ret;
 		}
+		applyUpdate(reqMsg, zs, ret, req.getClient()+(key == null ? "" : " key "+key));
+		return ret;
+	}
+
+	/**
+	 * Why this zone's records can't be changed here, or null: a secondary zone is changed at its primary, and the
+	 * catalog zone is made by the server.
+	 */
+	String refusedZone(String zone, String from) {
+		SecondaryZones sec = secondaries;
+		if( sec != null && sec.find(zone) != null ) {
+			//  A secondary zone is changed at its primary (and comes here with the next transfer)
+			String why = sec.find(zone).getName()+" is a secondary zone; send the update to its primary, "+sec.getPrimary();
+			if( from != null ) {
+				log(() -> "UPDATE of "+zone+" from "+from+" refused: "+why);
+			}
+			return why;
+		}
+		String catalog = catalogZoneName;
+		if( catalog != null && catalog.equalsIgnoreCase(stripDot(zone)) ) {
+			//  made by the server from the zones it serves
+			String why = "it is the catalog zone, which the server makes from the zones it serves";
+			if( from != null ) {
+				log(() -> "UPDATE of "+zone+" from "+from+" refused: "+why);
+			}
+			return why;
+		}
+		return null;
+	}
+
+	/**
+	 * A change made in this process by someone already allowed to make it (the server's own web page), applied
+	 * as a dynamic update is: journaled, the serial raised, the secondaries told.
+	 *
+	 * @param reqMsg an UPDATE message, as read from its bytes
+	 * @param from   who makes it, for the journal and the log
+	 * @return the response code
+	 */
+	int applyLocalUpdate(Message reqMsg, String from) {
+		Section zs = ZoneUpdater.zoneSection(reqMsg);
+		if( zs == null ) {
+			return DNS.FORMAT_ERROR;
+		}
+		if( refusedZone(zs.getName(), from) != null ) {
+			return DNS.REFUSED;
+		}
+		Message ret = new Message();
+		ret.setHeader(reqMsg.getHeader());
+		ret.setMessageTypeResponse();
+		applyUpdate(reqMsg, zs, ret, from);
+		return ret.getResponseCode();
+	}
+
+	/** Change the zone of an UPDATE that is allowed; the response code of ret says what came of it */
+	private void applyUpdate(Message reqMsg, Section zs, Message ret, String from) {
 		synchronized(this) {
 			String zn = zs.getName();
 			Zone zone = getZone(zn.endsWith(".") ? zn.substring(0, zn.length()-1) : zn);
 			if( zone == null || zs.getDnsClass() != zone.getSoa().getDnsClass() ) {
 				ret.getHeader().setRCODE(ZoneUpdater.NOTAUTH);
-				return ret;
+				return;
 			}
 			if( zone.getSigned() != null && zone.getSigned().isPresigned() ) {
 				//  We have no keys to sign the change with
 				log(() -> "UPDATE of "+zs.getName()+" refused: the zone is signed elsewhere");
 				ret.setResponseCodeRefused();
-				return ret;
+				return;
 			}
 			ZoneUpdater.Result r;
 			//  An UPDATE changes the zone's own records: a zone with $INHERIT is built from them and its
@@ -2797,7 +2847,7 @@ public class DnsServer extends ParleyServer
 				} catch(IOException ex) {
 					logError("UPDATE of "+zone.getName()+" not made: can't write its zone file", ex);
 					ret.setResponseCodeServerFailure();
-					return ret;
+					return;
 				}
 			}
 			try {
@@ -2806,13 +2856,13 @@ public class DnsServer extends ParleyServer
 				//  e.g. a record the zone file reader can't take: nothing was changed
 				logError("UPDATE of "+zone.getName()+" failed", ex);
 				ret.setResponseCodeServerFailure();
-				return ret;
+				return;
 			}
 			if( r.changed() ) {
 				if( staleSigned.contains(Canonical.key(zone.getName())) ) {
 				log(() -> "UPDATE of "+zs.getName()+" refused: the zone file changed but can't be signed, an older version is served");
 				ret.setResponseCodeServerFailure();
-				return ret;
+				return;
 			}
 			//  Signed first: a change that can't be signed is not made (round 5 #88)
 				Zone served = own.getInheritFrom() != null ? withInherited(r.zone, zoneSet.zones)
@@ -2820,18 +2870,18 @@ public class DnsServer extends ParleyServer
 				if( served == null ) {
 					logError("UPDATE of "+zone.getName()+" not made: the zone can't be signed");
 					ret.setResponseCodeServerFailure();
-					return ret;
+					return;
 				}
 				try {
-					writeJournal(own, r.journal, req);
+					writeJournal(own, r.journal, "from "+from);
 				} catch(IOException ex) {
 					logError("Can't write the journal of "+zone.getName()+"; the update was not made", ex);
 					ret.setResponseCodeServerFailure();
-					return ret;
+					return;
 				}
 				publishUpdatedZone(zone, served);
 				final int n = r.journal.size();
-				log(() -> "UPDATE of "+zone.getName()+" from "+req.getClient()+(key == null ? "" : " key "+key)
+				log(() -> "UPDATE of "+zone.getName()+" from "+from
 						+": "+n+" journal entries, serial "+Integer.toUnsignedString(r.zone.getSoa().getSerial()));
 				ZoneNotifier nf = notifier;
 				if( nf != null ) {
@@ -2841,16 +2891,11 @@ public class DnsServer extends ParleyServer
 			}
 			ret.getHeader().setRCODE(r.rcode);
 		}
-		return ret;
-	}
-
-	/** Append the changes to the zone's journal (created with the zone file's serial as its base). */
-	private void writeJournal(Zone zone, List<String> lines, QueryData req) throws IOException {
-		writeJournal(zone, lines, "from "+req.getClient()+(req.getTsigKey() != null ? " key "+req.getTsigKey() : ""));
 	}
 
 	/**
-	 * Append lines to the zone's journal; why is written as a comment.
+	 * Append the changes to the zone's journal (created with the zone file's serial as its base); why is written as a
+	 * comment.
 	 * <p>
 	 * Round 5 #84: crash safe. The header goes into an empty file too (a failed first
 	 * write used to leave one, and later entries then lacked the 'base' line); each
