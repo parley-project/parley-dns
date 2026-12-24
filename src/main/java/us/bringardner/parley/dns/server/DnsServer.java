@@ -26,6 +26,8 @@
 package us.bringardner.parley.dns.server;
 
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
@@ -70,7 +72,9 @@ import us.bringardner.parley.net.server.ParleyServer;
 import us.bringardner.parley.net.server.ListenerInfo;
 import us.bringardner.parley.files.FileSourceFactory;
 import us.bringardner.parley.files.IRandomAccessStream;
+import us.bringardner.parley.net.server.DomainListUnavailableException;
 import us.bringardner.parley.net.server.IDomainList;
+import us.bringardner.parley.iam.UserRegistry;
 import us.bringardner.parley.net.server.PropertiesDomainList;
 
 /**
@@ -80,7 +84,11 @@ import us.bringardner.parley.net.server.PropertiesDomainList;
  */
 public class DnsServer extends ParleyServer
 {
+	/** No longer used: a server needs no primary domain. Kept so an old setting is known, and ignored. */
 	public static final String PROP_DEFAULT_ZONE = "parley.dns.masterZone";
+	/** The default records' file when {@link #PROP_SHARED_ZONE} is not set, in the data store */
+	public static final String DEFAULT_SHARED_ZONE = "shared.zone";
+	private boolean primaryDomainNoted;
 	public static final String PROP_DNS_PROPERTIES = "parley.dns.configFile";
 	private static final String DEFAULT_PROPERTIES_FILE_NAME = "parley-dns.properties";
 	public static final String PROP_DEBUG = "parley.dns.debug";
@@ -257,17 +265,15 @@ public class DnsServer extends ParleyServer
 	 * write, so a query never sees a half-loaded (or empty) set of zones.
 	 */
 	private static final class ZoneSet {
-		static final ZoneSet EMPTY = new ZoneSet(Collections.<String,Zone>emptyMap(), null, Collections.<String,Zone>emptyMap());
+		static final ZoneSet EMPTY = new ZoneSet(Collections.<String,Zone>emptyMap(), Collections.<String,Zone>emptyMap());
 		/** lower case zone name -> zone (unmodifiable) */
 		final Map<String, Zone> zones;
-		final Zone defaultZone;
 		/** zone file name -> zone loaded from it (unmodifiable) */
 		final Map<String, Zone> byFile;
 
-		ZoneSet(Map<String, Zone> zones, Zone defaultZone, Map<String, Zone> byFile) {
+		ZoneSet(Map<String, Zone> zones, Map<String, Zone> byFile) {
 			this.zones = zones;
-			this.defaultZone = defaultZone;
-			this.byFile = byFile;
+						this.byFile = byFile;
 		}
 	}
 
@@ -337,7 +343,6 @@ public class DnsServer extends ParleyServer
 	}	
 	//  True while what initServer() started is there to be stopped
 	private volatile boolean servicesUp = false;
-	private String defaultZoneName;
 	private FileSource zoneDir;
 
 
@@ -400,7 +405,7 @@ public class DnsServer extends ParleyServer
 		zones.put(key,zone);
 		//  Signed if the key directory has keys for it
 		zones.put(key, prepareZone(zone, cur.zones.get(key), true, zones));
-		zoneSet = new ZoneSet(Collections.unmodifiableMap(zones), cur.defaultZone, cur.byFile);
+		zoneSet = new ZoneSet(Collections.unmodifiableMap(zones), cur.byFile);
 	}
 
 
@@ -1147,23 +1152,32 @@ public class DnsServer extends ParleyServer
 		Map<String, Long> seen = new HashMap<String, Long>();
 		reloadDnssecKeys();
 		ListedDomains ld = readListedDomains();
+		//  a server with its own source of domains can start with nothing in its zone folder
+		boolean hasDomains = ld != null;
+		if( hasDomains && !zoneDir.exists() && !zoneDir.mkdirs() ) {
+			logError("Can't make the zone folder "+zoneDir);
+		}
+		if( zoneSet == ZoneSet.EMPTY ) {
+			//  only when starting: a file that goes missing while running is an error, not replaced
+			makeDefaultRecords(hasDomains);
+		}
 		readSharedZone();
+		if( getProperty(PROP_DEFAULT_ZONE,null) != null && !primaryDomainNoted ) {
+			primaryDomainNoted = true;
+			log(PROP_DEFAULT_ZONE+" is no longer used and can be removed");
+		}
 		try {
 			if( !zoneDir.exists() ) {
 				throw new IOException("The zone folder "+zoneDir+" ("+PROP_ZONE_DIR+") doesn't exist");
 			}
 			FileSource [] list = getZoneFiles();
-			if( (list == null || list.length == 0) && secondaries != null ) {
-				//  Only secondary zones, none transferred yet: served (SERVFAIL) from the first transfer on
-				list = new FileSource[0];
-			}
 			if( list == null || list.length == 0 ) {
-				throw new IOException("No zone file in "+zoneDir+" ("+PROP_ZONE_DIR+"): at least the primary domain's zone, <domain>.txt, is needed (parley.dns.masterZone names the domain)");			
-			}
-			defaultZoneName = getProperty(PROP_DEFAULT_ZONE,null);
-			log(PROP_DEFAULT_ZONE+"= "+defaultZoneName);
-			if( defaultZoneName == null || (defaultZoneName=defaultZoneName.trim()).isEmpty()) {
-				throw new IOException(PROP_DEFAULT_ZONE+" isn't set: it names the primary domain, whose zone file is in "+zoneDir);
+				//  Only secondary zones (served, SERVFAIL until then, from the first transfer on), or only
+				//  domains with no zone file of their own, are fine
+				if( secondaries == null && !hasDomains ) {
+					throw new IOException("No domain to serve: there is no zone file (<domain>.txt) in "+zoneDir+" ("+PROP_ZONE_DIR+"), and no user registry or domain list");
+				}
+				list = new FileSource[0];
 			}
 
 			ZoneSet old = zoneSet;
@@ -1253,19 +1267,11 @@ public class DnsServer extends ParleyServer
 				zones.put(v.getName().toLowerCase(), withInherited(v, zones));
 			}
 
-			Zone def = zones.get(defaultZoneName.toLowerCase());
-			if( def == null && secondaries != null && secondaries.get(defaultZoneName) != null ) {
-				//  The primary domain's zone is a secondary zone not transferred yet: SERVFAIL until it is
-				logError("The primary domain's zone, "+defaultZoneName+", is a secondary zone that has not been transferred yet");
-			} else if( def == null ) {
-				throw new IOException("The primary domain's zone, "+defaultZoneName+" ("+PROP_DEFAULT_ZONE+"), isn't in "+zoneDir+" ("+PROP_ZONE_DIR+"): it needs "+defaultZoneName+".txt there");			
-			}
-
 			//  The catalog zone (RFC 9432) listing the zones we are the primary for
 			makeCatalogZone(zones);
 
 			//  Publish everything at once
-			zoneSet = new ZoneSet(Collections.unmodifiableMap(zones), def, Collections.unmodifiableMap(byFile));
+			zoneSet = new ZoneSet(Collections.unmodifiableMap(zones), Collections.unmodifiableMap(byFile));
 			for(String k : new ArrayList<String>(zoneErrors.keySet())) {
 				if( k.endsWith(".txt") && !seen.containsKey(k) ) {
 					zoneErrors.remove(k);
@@ -1306,6 +1312,12 @@ public class DnsServer extends ParleyServer
 		reportAuthorizations = !"false".equalsIgnoreCase(getProperty(PROP_REPORT_AUTHORIZATIONS, "true").trim());
 		String cls = getProperty(PROP_DOMAIN_LIST, null);
 		String file = getProperty(PROP_DOMAIN_LIST+"."+PropertiesDomainList.FILE, null);
+		//  The system's domains are the user registry's. A list class named in the settings is still used, as is
+		//  the list file where there is no registry. A secondary's domains come from its primary.
+		UserRegistry registry = blank(cls) && secondaries == null ? getUserRegistry() : null;
+		if( registry != null ) {
+			return readRegistryDomains(registry, file);
+		}
 		if( blank(cls) && blank(file) ) {
 			listedDomains = null;
 			zoneErrors.remove("domain list");
@@ -1349,6 +1361,95 @@ public class DnsServer extends ParleyServer
 		return ld;
 	}
 
+	/** The user registry's domains as the listed domains; what was read last when it can't be read. */
+	private ListedDomains readRegistryDomains(UserRegistry registry, String listFile) {
+		ListedDomains ld = listedDomains;
+		try {
+			if( ld == null || !(ld.getList() instanceof RegistryDomainList)
+					|| ((RegistryDomainList)ld.getList()).getRegistry() != registry ) {
+				ld = new ListedDomains(new RegistryDomainList(registry), "registry");
+				listedDomains = ld;
+				log("Domains from the user registry: "+ld.domains());
+				if( !blank(listFile) ) {
+					log(PROP_DOMAIN_LIST+".file isn't used: the domains are the user registry's");
+				}
+			} else if( ld.reloadIfChanged() ) {
+				log("Domains from the user registry: "+ld.domains());
+			}
+			zoneErrors.remove("domain list");
+		} catch(DomainListUnavailableException e) {
+			zoneErrors.put("domain list", String.valueOf(e.getMessage()));
+			logError(e.getMessage()+(ld == null ? "" : "; serving the domains read last"));
+		}
+		return ld;
+	}
+
+	/**
+	 * Make the default records file (parley.dns.sharedZone) when it isn't there, so there is one to edit
+	 * without making it by hand: an SOA and an NS record, which every domain takes under its own name.
+	 * With no setting it is made only for a server that has domains of its own to serve.
+	 */
+	private void makeDefaultRecords(boolean hasDomains) {
+		String name = getProperty(PROP_SHARED_ZONE, null);
+		if( blank(name) && (!hasDomains || store == null) ) {
+			return;
+		}
+		try {
+			FileSource f = file(blank(name) ? DEFAULT_SHARED_ZONE : name);
+			if( f.exists() ) {
+				return;
+			}
+			//  Not where one has been before: a blank file in its place would take the records
+			//  away from the domains that use it
+			FileSource previous = DnsFiles.sibling(f, ".previous");
+			if( previous != null && previous.exists() || hasInheritingZone() ) {
+				logError("The default records file "+f+" is missing: put it back"
+						+(previous != null && previous.exists() ? " (the version before the last change is "+previous+")" : ""));
+				return;
+			}
+			FileSource dir = f.getParentFile();
+			if( dir != null && !dir.exists() ) {
+				dir.mkdirs();
+			}
+			try(OutputStream out = f.getOutputStream()) {
+				out.write(("; Default records: every domain has these, under its own name, unless switched off\n"
+						+"$TTL 3600\n"
+						+"@\tIN\tSOA\tns1 hostmaster ( 1 3600 1800 1209600 300 )\n"
+						+"@\tIN\tNS\tns1\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			}
+			log("Made the default records file "+f);
+		} catch(IOException e) {
+			logError("Can't make the default records file: "+e.getMessage());
+		}
+	}
+
+	/** Whether any zone file in the zone folder takes the default records ($INHERIT) */
+	private boolean hasInheritingZone() throws IOException {
+		FileSource [] list = zoneDir.exists() ? getZoneFiles() : null;
+		if( list != null ) {
+			for(FileSource z : list) {
+				try(BufferedReader in = new BufferedReader(new InputStreamReader(z.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+					for(String line = in.readLine(); line != null; line = in.readLine()) {
+						if( line.trim().toUpperCase(java.util.Locale.ROOT).startsWith("$INHERIT") ) {
+							return true;
+						}
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	/** The default records' file name: the setting, or when there is none, the file made here if it is there */
+	private String sharedZoneName() {
+		String name = getProperty(PROP_SHARED_ZONE, null);
+		//  (with no data store there is no place for a file nobody named)
+		if( !blank(name) || listedDomains == null || store == null ) {
+			return name;
+		}
+		return DEFAULT_SHARED_ZONE;
+	}
+
 	/** Whether the listed domains changed (reading them again if so); false if they can't be read. */
 	private boolean listChanged() {
 		ListedDomains ld = listedDomains;
@@ -1365,7 +1466,7 @@ public class DnsServer extends ParleyServer
 
 	/** The shared zone (parley.dns.sharedZone) read again if it changed, or null when not set. */
 	private SharedZone readSharedZone() {
-		String name = getProperty(PROP_SHARED_ZONE, null);
+		String name = sharedZoneName();
 		if( blank(name) ) {
 			sharedZone = null;
 			zoneErrors.remove("shared zone");
@@ -1524,15 +1625,18 @@ public class DnsServer extends ParleyServer
 		if( ld == null || !reportAuthorizations ) {
 			return null;
 		}
-		boolean master = zone == zoneSet.defaultZone;
-		String text = ld.txt(target, master ? defaultZoneName : null);
-		if( text == null || !(stripDot(target).toLowerCase().equals(stripDot(zone.getName()).toLowerCase())
-				|| stripDot(target).toLowerCase().endsWith("."+stripDot(zone.getName()).toLowerCase())) ) {
+		String t = stripDot(target).toLowerCase(java.util.Locale.ROOT);
+		String apex = stripDot(zone.getName()).toLowerCase(java.util.Locale.ROOT);
+		int at = t.indexOf(ListedDomains.REPORT);
+		if( at <= 0 ) {
 			return null;
 		}
-		String t = stripDot(target).toLowerCase(java.util.Locale.ROOT);
-		String domain = t.substring(0, t.length()-(ListedDomains.REPORT+stripDot(defaultZoneName).toLowerCase(java.util.Locale.ROOT)).length());
-		if( !ListedDomains.reportsTo(dmarcRecords(domain), stripDot(defaultZoneName)) ) {
+		String master = t.substring(at+ListedDomains.REPORT.length());
+		if( !ListedDomains.sameOrganization(master, apex) ) {
+			return null;
+		}
+		String text = ld.txt(t, master);
+		if( text == null || !ListedDomains.reportsTo(dmarcRecords(t.substring(0, at)), master) ) {
 			return null;
 		}
 		us.bringardner.parley.dns.Txt txt = new us.bringardner.parley.dns.Txt(stripDot(target));
@@ -1545,7 +1649,29 @@ public class DnsServer extends ParleyServer
 
 	private boolean listedNamesBelow(String target, Zone zone) {
 		ListedDomains ld = listedDomains;
-		return ld != null && reportAuthorizations && ld.hasNamesBelow(target, zone == zoneSet.defaultZone ? defaultZoneName : null);
+		if( ld == null || !reportAuthorizations ) {
+			return false;
+		}
+		//  the address domain the name could be part of: the name itself after _report._dmarc, or after _dmarc
+		String t = stripDot(target).toLowerCase(java.util.Locale.ROOT);
+		List<String> masters = new ArrayList<String>();
+		int at = t.indexOf("_report._dmarc.");
+		if( at >= 0 ) {
+			masters.add(t.substring(at+"_report._dmarc.".length()));
+		} else if( t.startsWith("_dmarc.") ) {
+			masters.add(t.substring("_dmarc.".length()));
+		}
+		for(String master : masters) {
+			if( ListedDomains.sameOrganization(master, stripDot(zone.getName()).toLowerCase(java.util.Locale.ROOT)) ) {
+				for(String d : ld.domains()) {
+					if( !ListedDomains.sameOrganization(d, master) && (d+ListedDomains.REPORT+master).endsWith("."+t)
+							&& ListedDomains.reportsTo(dmarcRecords(d), master) ) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
 	}
 
 	/** The text of the TXT records this server serves at _dmarc.DOMAIN (from whichever zone serves it). */
@@ -1624,10 +1750,6 @@ public class DnsServer extends ParleyServer
 			}
 		}
 		log("Wrote the zone file of the listed domain "+own.getName()+": "+file);
-	}
-
-	public Zone getDefaultZone() {
-		return zoneSet.defaultZone;
 	}
 
 	/**
@@ -2129,28 +2251,6 @@ public class DnsServer extends ParleyServer
 		}
 
 		ret = step6(query,ret);
-
-		return ret;
-	}
-
-	@SuppressWarnings("unused")
-	private Section convertToDefault(Section question1) {
-		Section ret = new Section(question1);
-
-		// Change this to the default domain
-		String parts1 [] = defaultZoneName.split("[.]");
-		String parts2 [] = question1.getName().split("[.]");
-		for(int idx1=parts1.length-1, idx2=parts2.length-1; idx1 >= 0 && idx2>=0; idx1--,idx2--) {
-			parts2[idx2] = parts1[idx1];
-		}
-		StringBuilder tmp = new StringBuilder();
-		for(int idx=0; idx < parts2.length; idx++) {
-			if( idx > 0) {
-				tmp.append('.');
-			}
-			tmp.append(parts2[idx]);
-		}
-		ret.setName(tmp.toString());
 
 		return ret;
 	}
@@ -2951,8 +3051,7 @@ public class DnsServer extends ParleyServer
 				byFile.put(e.getKey(), updated);
 			}
 		}
-		Zone def = cur.defaultZone == old ? updated : cur.defaultZone;
-		zoneSet = new ZoneSet(Collections.unmodifiableMap(zones), def, Collections.unmodifiableMap(byFile));
+		zoneSet = new ZoneSet(Collections.unmodifiableMap(zones), Collections.unmodifiableMap(byFile));
 	}
 
 	/** RFC 1982 serial arithmetic: is a before b? */
@@ -3610,8 +3709,7 @@ public class DnsServer extends ParleyServer
 		s = SettingSections.STORAGE;
 		ret.add(path(PROP_DNS_DIR, s, "DNS folder", "Holds the root hints and key files. Empty: the data store. A relative path is in the data store.").build());
 		ret.add(path(PROP_ZONE_DIR, s, "Zone folder", "The folder of the zone files, <domain>.txt. A relative path is in the data store.").defaultValue("zones").build());
-		ret.add(text(PROP_DEFAULT_ZONE, s, "Primary domain", "The master zone's name.").build());
-		ret.add(path(PROP_SHARED_ZONE, s, "Shared zone file", "A zone served under every listed domain.").build());
+		ret.add(path(PROP_SHARED_ZONE, s, "Default records file", "Records every domain has unless switched off. Made if missing; empty: shared.zone.").build());
 		ret.add(text(PROP_DOMAIN_LIST, s, "Domain list class", "The class that lists the domains served from the shared zone.").advanced(true).build());
 		ret.add(text(PROP_CATALOG_ZONE, s, "Catalog zone", "A zone listing a primary's zones (RFC 9432).").advanced(true).build());
 		ret.add(text(PROP_FILE_SOURCE, s, "File system", "The type of file system the server's files are on. Empty: the local disk.").advanced(true).build());

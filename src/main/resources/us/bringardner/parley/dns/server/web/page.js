@@ -1,5 +1,5 @@
 /*
- * The Parley DNS server's page: its zones and records, the shared zone, and a new zone that inherits it.
+ * The Parley DNS server's page: its zones and records, the default records, and whether a domain uses them.
  * It looks as Parley Mail Admin's DNS page does (page.css), in the colours of the host's theme.
  * A host imports it and calls mount(element, { call }), where call(method, path, body) reaches the server
  * and gives a promise of its answer. Every text from the server is put in the page with textContent.
@@ -40,19 +40,20 @@ export function mount(element, options) {
 	const listId = 'parley-dns-zones';
 	const list = h('datalist', { id: listId });
 	const pick = h('input.pick', { type: 'text', list: listId, autocomplete: 'off', spellcheck: 'false', placeholder: 'Type a zone', 'aria-label': 'Zone' });
-	const sharedButton = h('button.small', { type: 'button', onclick: () => show(SHARED) }, 'Shared zone');
+	const sharedButton = h('button.small', { type: 'button', onclick: () => show(SHARED) }, 'Default records');
 	const count = h('span.muted');
 	const newButton = h('button.small', { type: 'button', onclick: makeZone }, 'New zone');
 	const toasts = h('div.toasts', { role: 'status' });
 	const body = h('div');
 	const root = h('div.parley-dns', null,
-		h('p.muted', null, 'A zone\'s own records add to the shared zone\'s, or override them, by name and type. Changes are made on the DNS server at once.'),
+		h('p.muted', null, 'Every domain has the default records unless you switch that off. A domain\'s own record replaces a default of the same name and type. Changes are made on the DNS server at once.'),
 		status, h('div.pager', null, h('span', null, 'Zone'), pick, list, sharedButton, newButton, count), body, toasts);
 	element.replaceChildren(root);
 
 	let current = null;
 	let zone = null;
 	let known = [];
+	let defaults = false;
 
 	/** A notice at the bottom right, which goes by itself */
 	function say(text, bad) {
@@ -78,6 +79,7 @@ export function mount(element, options) {
 		known = s.zones.map(z => z.name.toLowerCase());
 		list.replaceChildren(...known.map(z => h('option', { value: z })));
 		count.textContent = known.length + (known.length === 1 ? ' zone' : ' zones');
+		defaults = !!s.sharedZone;
 		sharedButton.hidden = !s.sharedZone;
 		newButton.hidden = !s.sharedZone;
 		const reload = h('button.small', { type: 'button', onclick: async () => {
@@ -95,7 +97,7 @@ export function mount(element, options) {
 				h('dt', null, 'Recursion'), h('dd', null, s.recursion ? h('span.warn-text', null, 'on (it answers for any name)') : 'off'),
 				h('dt', null, 'Zones'), h('dd', null, s.zones.length),
 				h('dt', null, 'Zone folder'), h('dd.mono', null, s.zoneDirectory || ''),
-				s.sharedZone ? [h('dt', null, 'Shared zone'), h('dd.mono', null, s.sharedZone)] : null),
+				s.sharedZone ? [h('dt', null, 'Default records file'), h('dd.mono', null, s.sharedZone)] : null),
 			(s.errors || []).map(e => h('div.err', null, e))));
 	}
 
@@ -116,7 +118,7 @@ export function mount(element, options) {
 
 	const shared = () => current === SHARED;
 	const nameOf = r => shared() ? r.name : relative(r.name, zone.domain);
-	const zoneName = () => shared() ? 'the shared zone' : zone.domain;
+	const zoneName = () => shared() ? 'the default records' : zone.domain;
 	const path = op => (shared() ? '/shared/' : '/zones/' + encodeURIComponent(current) + '/') + op;
 
 	function draw() {
@@ -126,22 +128,22 @@ export function mount(element, options) {
 			return;
 		}
 		const about = shared()
-			? 'Every listed domain with no zone file serves these records under its own name, and every zone with $INHERIT inherits them. '
-				+ 'Names are relative to each domain: @ is the domain, www is www.<domain>; a name ending in a dot is the same for every domain. '
-				+ 'Each change raises the serial and is served at once; the file before it is kept as ' + z.file + '.previous.'
+			? 'These are the default records: every domain that uses them has them under its own name. '
+				+ '@ is the domain itself and www is www.<domain>; a name ending in a dot is the same for every domain. '
+				+ 'A change is served at once; the file before it is kept as ' + z.file + '.previous.'
 			: z.inheritFrom
-				? 'Inherits the records of ' + (z.inheritFrom === 'shared' ? 'the shared zone' : z.inheritFrom) + '. Serial ' + z.serial
-					+ ' (own ' + z.ownSerial + '), ' + z.ownRecords + ' own record(s) of ' + z.records.length + '.'
-				: 'Serial ' + z.serial + '.';
+				? z.domain + ' has the default records and ' + z.ownRecords + ' record(s) of its own.'
+				: z.domain + ' has only its own records. Changes to the default records don\'t reach it.';
 		const locked = !shared() && z.readOnly;
 		const types = (z.types || []).map(t => t.name);
 		const button = (label, action, danger) => h('button.small' + (danger ? '.danger' : ''), { type: 'button', onclick: action }, label);
 		const actions = r => {
 			if (locked || !types.includes(r.type)) return null;
-			if (r.inherited) return button('Override', () => edit(r));
+			if (r.inherited) return button('Change for this domain', () => edit(r));
 			return [button('Edit', () => edit(r)), r.type === 'SOA' ? null : button('Delete', () => remove(r), true)];
 		};
 		body.replaceChildren(
+			shared() ? null : defaultsSwitch(z, locked),
 			h('p.muted', null, about),
 			locked ? h('div.banner', null, 'These records can\'t be changed here: ' + z.readOnly) : '',
 			panel('Records', locked ? null : h('button.small', { type: 'button', onclick: () => edit(null) }, 'Add record'),
@@ -150,8 +152,30 @@ export function mount(element, options) {
 						shared() ? null : h('th', null, ''), h('th', null, ''))),
 					h('tbody', null, z.records.map(r => h('tr' + (r.inherited ? '.inherited' : ''), null,
 						h('td.mono', null, nameOf(r)), h('td.mono', null, r.type), h('td.mono', null, r.ttl), h('td.mono', null, r.data),
-						shared() ? null : h('td', null, r.inherited ? h('span.badge', null, 'inherited') : h('span.badge.ok', null, 'own')),
+						shared() ? null : h('td', null, r.inherited ? h('span.badge', null, 'default') : h('span.badge.ok', null, 'own')),
 						h('td.actions', null, actions(r)))))))));
+	}
+
+	/** "Use default records": asked about before it is changed */
+	function defaultsSwitch(z, locked) {
+		const on = !!z.inheritFrom;
+		const why = locked ? '' : !defaults ? 'there are no default records' : !on && z.signed ? 'a signed domain can\'t use them' : '';
+		const box = h('input', { type: 'checkbox', checked: on, disabled: !!(locked || why) });
+		box.addEventListener('change', async () => {
+			const use = box.checked;
+			box.checked = on; // until the server has done it
+			const answer = await ask((use ? 'Use' : 'Stop using') + ' the default records for ' + z.domain, h('p', null, use
+				? 'Records of ' + z.domain + ' that are the same as a default will follow the default records again. Its records that differ are kept.'
+				: z.domain + ' gets its own copy of the default records as they are now. Later changes to the default records will not reach it.'),
+				use ? 'Use default records' : 'Stop using them',
+				() => call('POST', '/zones/' + encodeURIComponent(current) + '/defaults', { use }));
+			if (answer) {
+				zone = answer;
+				say('Saved');
+				draw();
+			}
+		});
+		return h('label.switch', null, box, h('span', null, 'Use default records'), why ? h('span.muted', null, '(' + why + ')') : null);
 	}
 
 	/**
@@ -224,9 +248,9 @@ export function mount(element, options) {
 		};
 		type.addEventListener('change', hint);
 		hint();
-		const title = !r ? 'Add records to ' + zoneName() : (r.inherited ? 'Override ' : 'Edit ') + nameOf(r) + ' ' + r.type;
+		const title = !r ? 'Add records to ' + zoneName() : (r.inherited ? 'Change for this domain: ' : 'Edit ') + nameOf(r) + ' ' + r.type;
 		const note = !r ? 'The values are added to the records of this name and type (one per line); the TTL becomes the TTL of the whole set.'
-			: r.inherited ? 'These values become ' + zone.domain + '\'s own ' + r.type + ' records at this name, in place of every inherited ' + r.type + ' there.'
+			: r.inherited ? 'These values become ' + zone.domain + '\'s own ' + r.type + ' records at this name, in place of the default ' + r.type + ' records there.'
 			: soa ? 'The serial is raised by itself if you don\'t give a higher one.'
 			: 'Change any field. The TTL becomes the TTL of every record of the new name and type.';
 		const lines = () => values.value.split('\n').map(x => x.trim()).filter(x => x);
@@ -242,7 +266,7 @@ export function mount(element, options) {
 	}
 
 	async function remove(r) {
-		const after = !shared() && zone.inheritFrom ? ' (an inherited record of this name and type shows through again if it was the last)' : '';
+		const after = !shared() && zone.inheritFrom ? ' (if it was the last one of this name and type, the default comes back)' : '';
 		const answer = await ask('Delete ' + nameOf(r) + ' ' + r.type, h('p', null, r.data + after), 'Delete',
 			() => call('POST', path('delete'), { name: r.name, type: r.type, data: r.data }));
 		if (answer) {
@@ -254,7 +278,7 @@ export function mount(element, options) {
 
 	async function makeZone() {
 		const name = h('input', { type: 'text', placeholder: 'example.com', spellcheck: 'false' });
-		const answer = await ask('New zone', [h('p.muted', null, 'The zone serves every record of the shared zone under its own name; you add or override records afterwards.'),
+		const answer = await ask('New zone', [h('p.muted', null, 'Only for a domain that isn\'t in the system. It gets the default records under its own name; you add or change records afterwards.'),
 			h('div.form', null, row('Domain', name))], 'Make the zone', () => {
 			if (!name.value.trim()) throw new Error('Give the domain\'s name');
 			return call('POST', '/zones/' + encodeURIComponent(plain(name.value.trim())));

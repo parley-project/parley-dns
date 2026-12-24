@@ -22,7 +22,8 @@ import us.bringardner.parley.json.PlainJson;
 import us.bringardner.parley.net.server.WebInterface;
 
 /**
- * The DNS server's web page: its zones, the records each serves (its own and those it inherits), the shared zone, and
+ * The DNS server's web page: its zones, the records each serves (its own and the default records
+ * it uses), the default records, and
  * a new zone that inherits it. A record change is applied as a dynamic update is (journaled, secondaries told) without
  * a TSIG key, the host having decided who may make it; the shared zone's file and a new zone's file are written by
  * {@link ZoneEditor}, and the zones read again.
@@ -121,6 +122,15 @@ class DnsWebInterface implements WebInterface {
 			if (p.length == 2 && post) {
 				log(from + ": make the zone " + d);
 				createZone(d);
+				return zone(d);
+			}
+			if (p.length == 3 && post && p[2].equals("defaults")) {
+				Object use = PlainJson.parseObject(body).get("use");
+				if (!(use instanceof Boolean)) {
+					throw new IllegalArgumentException("use is true or false");
+				}
+				log(from + ": zone " + d + (Boolean.TRUE.equals(use) ? " uses" : " no longer uses") + " the default records");
+				DefaultRecordsSwitch.set(server, d, (Boolean) use);
 				return zone(d);
 			}
 			if (p.length == 3 && post) {
@@ -240,14 +250,14 @@ class DnsWebInterface implements WebInterface {
 	private FileSource sharedFile() {
 		SharedZone s = server.getSharedZone();
 		if (s == null) {
-			throw new IllegalStateException("The DNS server has no shared zone (" + DnsServer.PROP_SHARED_ZONE + " is not set)");
+			throw new IllegalStateException("There are no default records (" + DnsServer.PROP_SHARED_ZONE + "): see the DNS server's errors");
 		}
 		return s.getFile();
 	}
 
 	private void changeShared(String op, Map<String, Object> q, String from) throws IOException, JsonException {
 		FileSource f = sharedFile();
-		log(from + ": shared zone " + op + " " + q);
+		log(from + ": default records " + op + " " + q);
 		synchronized (server) {
 			switch (op) {
 			case "add":
@@ -268,13 +278,13 @@ class DnsWebInterface implements WebInterface {
 		}
 	}
 
-	/** Make the zone's file: it inherits every record of the shared zone */
+	/** Make the zone's file: it uses every default record */
 	private void createZone(String d) throws IOException {
 		synchronized (server) {
 			DnsZoneInfo z = find(d);
 			if (z != null) {
-				throw new IllegalArgumentException(z.getFile() == null ? "Zone " + d + " is served already: it is a listed domain, served from"
-						+ " the shared zone; its zone file is written when one of its records is changed" : "Zone " + d + " exists already");
+				throw new IllegalArgumentException(z.getFile() == null ? d + " is served already: it is one of the system's domains, using the"
+						+ " default records" : "Zone " + d + " exists already");
 			}
 			String why = server.refusedZone(d, null);
 			if (why != null) {

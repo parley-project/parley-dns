@@ -72,3 +72,6 @@
 .parley-dns .toast { background: var(--field, #fff); color: var(--field-text, #000); border: 1px solid var(--a); border-left: 5px solid var(--selection, #967B28); padding: 9px 14px; border-radius: 8px; max-width: 440px; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
 .parley-dns .toast.bad { border-left-color: var(--bad-fill, #b3261e); }
 .parley-dns .toast.ok { border-left-color: var(--ok-fill, #2e7d27); }
+.parley-dns .switch { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-weight: 600; cursor: pointer; }
+.parley-dns .switch input { width: auto; margin: 0; }
+.parley-dns .switch .muted { font-weight: 400; }

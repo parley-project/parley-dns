@@ -2,6 +2,16 @@
 
 ## parley-dns 2.0.0 (unreleased)
 
+### Changed (2026-12-24: the system's domains and the default records)
+
+- **The domains served are the user registry's** when the server has one; `parley.dns.domainList.file` is then not used.
+- **No primary domain.** `parley.dns.masterZone` is ignored and can be removed; `DnsServer.getDefaultZone()` is gone.
+  A removed zone file now stops being served, whichever it is.
+- **DMARC report authorizations** are answered by the zone of the report address's domain.
+- **The default records file** (`parley.dns.sharedZone`, default `shared.zone` in the data store) is made at start when
+  it is missing and nothing shows there was one.
+- **"Use default records"** can be switched per domain on the web page.
+
 ### Added (2026-12-23: a DNS server has a web page for its records)
 
 - **`DnsServer.getWebInterface()`** (parley-net's `WebInterface`): the zones and their records, the shared zone, and a

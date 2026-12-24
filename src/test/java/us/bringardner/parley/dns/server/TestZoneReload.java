@@ -27,7 +27,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -120,7 +119,7 @@ public class TestZoneReload {
 	public void initialLoad() throws Exception {
 		try(Fixture fx = new Fixture()) {
 			assertEquals(2, fx.server.getZones().size());
-			assertEquals("a.test", fx.server.getDefaultZone().getName());
+			assertEquals("a.test", fx.server.getZone("a.test").getName());
 			assertEquals("10.0.0.2", www(fx.server,"b.test"));
 			assertTrue(!fx.server.shouldReloadZones(), "nothing changed");
 		}
@@ -191,14 +190,13 @@ public class TestZoneReload {
 	}
 
 	@Test
-	public void missingDefaultKeepsServingOldZones() throws Exception {
+	public void noZoneIsSpecial() throws Exception {
+		//  there is no primary domain: any zone file can be removed, and its zone goes
 		try(Fixture fx = new Fixture()) {
 			assertTrue(fx.a.delete());
-			assertThrows(IOException.class, () -> fx.server.loadZones());
-			assertNotNull(fx.server.getDefaultZone(), "old set still published");
-			assertEquals("10.0.0.1", www(fx.server,"a.test"));
+			fx.server.loadZones();
+			assertNull(fx.server.getZone("a.test"));
 			assertEquals("10.0.0.2", www(fx.server,"b.test"));
-			assertTrue(!fx.server.shouldReloadZones(), "no retry until the directory changes");
 		}
 	}
 
@@ -213,7 +211,7 @@ public class TestZoneReload {
 			Thread reader = new Thread(() -> {
 				while( !done.get() ) {
 					if( fx.server.getZone("a.test") == null || fx.server.getZone("b.test") == null
-							|| fx.server.getDefaultZone() == null ) {
+							|| fx.server.getZone("a.test") == null ) {
 						misses.incrementAndGet();
 					}
 					lookups.incrementAndGet();
@@ -240,7 +238,7 @@ public class TestZoneReload {
 			Zone x = new Zone(extra);
 			fx.server.addZone(x);
 			assertSame(x, fx.server.getZone("x.test.txt"));
-			assertEquals("a.test", fx.server.getDefaultZone().getName());
+			assertEquals("a.test", fx.server.getZone("a.test").getName());
 		}
 	}
 }

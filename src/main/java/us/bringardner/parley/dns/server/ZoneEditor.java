@@ -153,6 +153,17 @@ class ZoneEditor {
 		return file;
 	}
 
+	/** Write a zone file whole, keeping the one it replaces as file.previous */
+	static void replaceZone(FileSource file, String text) throws IOException {
+		synchronized (LOCK) {
+			boolean created = !file.exists();
+			write(file, text, stamp(file));
+			if (created) {
+				readableByAll(file);
+			}
+		}
+	}
+
 	private static int find(List<Record> recs, String name, String type, String data) {
 		for (int i = 0; i < recs.size(); i++) {
 			if (recs.get(i).same(name, type, data == null ? "" : data)) {
@@ -325,7 +336,7 @@ class ZoneEditor {
 				copyAttributes(f, tmp);
 			}
 			if (!stamp(f).equals(stamp)) {
-				throw new IllegalStateException("The shared zone's file " + f.getPath() + " changed meanwhile (edited by hand?); nothing was"
+				throw new IllegalStateException("The file " + f.getPath() + " changed meanwhile (edited by hand?); nothing was"
 						+ " written: read it again and redo the change");
 			}
 			if (f.exists()) {

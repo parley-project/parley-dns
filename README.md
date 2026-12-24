@@ -68,12 +68,15 @@ for any 3-label name starting with `dev`, with the last matching entry in the fi
 no longer supported. A zone file with them still loads: each such name is logged as a warning naming the file
 and line, and is served as the ordinary name it now is.
 
-# Listed domains and the shared zone
+# Domains and the default records
 
-Many domains can be served from one set of records, the shared zone, so only the domains that need
-something different have zone files of their own.
+The domains of the system are served with one set of records, the default records, so only the domains
+that need something different have records of their own. No domain is a primary domain to the DNS server.
 
-**The shared zone** (`parley.dns.sharedZone`) is a zone file written with relative names, for any domain:
+**The default records** (`parley.dns.sharedZone`, also called the shared zone) are a zone file written with relative
+names, for any domain. The server makes the file (`shared.zone` in the data store when the setting is empty) with an
+SOA and an NS record when it starts and there is none; a file that was there and is gone is reported instead, never
+replaced. It looks like this:
 
 ```
 $TTL 3600
@@ -97,10 +100,11 @@ www             A       192.0.2.80
  +  It must not be a `*.txt` file in the zone directory (that would be loaded as a zone of its own), and it
     can't have a `$INHERIT` line.
 
-**The listed domains** (`parley.dns.domainList`) are the domains served from the shared zone. The list comes
-from parley-net's `IDomainList`; by default (`PropertiesDomainList`) it is the `domains` setting of a properties
-file (`parley.dns.domainList.file`), which other servers can read too, so they share one list (parley-mail-admin,
-for example, points it at the mail queue's `queue.properties`, so mail and DNS share one list):
+**The domains** are those of the server's user registry (`<prefix>.authenticationProvider` or
+`parley.authenticationProvider`), so a domain added to the system once is served by DNS too. A name without a dot is
+left out. Without a registry, or when `parley.dns.domainList` names a class, they come from parley-net's `IDomainList`;
+by default (`PropertiesDomainList`) that is the `domains` setting of a properties file
+(`parley.dns.domainList.file`). A server with secondary zones takes its domains from its primary, not from a registry.
 
  +  Each listed domain with no zone file is served from the shared zone, in memory, with an SOA like the
     shared zone's (serial 1 plus the shared zone's). A domain added to the list is served within the
@@ -109,11 +113,16 @@ for example, points it at the mail queue's `queue.properties`, so mail and DNS s
     a management tool), so the change can be journaled beside it; from then on it is a zone with a
     file (below), and it stays served if the domain leaves the list. Writing it is refused while an old
     journal of that zone is there.
- +  **DMARC report authorizations** (RFC 7489 7.1), with no zone file per domain: the master zone answers
-    `domain._report._dmarc.master` with `v=DMARC1` for each listed domain outside the master's own whose
+ +  **Using the default records** is switched per domain on the server's web page. Off: the domain's zone file gets a
+    copy of everything served, without `$INHERIT`, so later changes of the default records don't reach it. On: the
+    file gets `$INHERIT` again and keeps only the records that differ from the defaults. The serial served goes up by
+    one; the file replaced is kept as `<domain>.txt.previous`.
+ +  **DMARC report authorizations** (RFC 7489 7.1), with no zone file per domain: the zone of the
+    report address's domain answers
+    `domain._report._dmarc.<that domain>` with `v=DMARC1` for each domain of the list outside that one's own whose
     DMARC record, as served (from the shared zone or the domain's own zone), sends reports (`rua=` or `ruf=`)
-    to a `mailto:` address in the master's domain. So a shared DMARC record like
-    `"v=DMARC1; p=quarantine; rua=mailto:dmarc@example.net"` in the shared zone has its reports accepted at
+    to a `mailto:` address in that domain. So a shared DMARC record like
+    `"v=DMARC1; p=quarantine; rua=mailto:dmarc@example.net"` in the default records has its reports accepted at
     example.net for every listed domain; a domain whose own record sends them elsewhere gets none, nor
     does one with no `rua`/`ruf`. `parley.dns.reportAuthorizations=false` turns them off.
  +  Names in the list that aren't domain names are left out and reported with the zone errors. A list that
@@ -345,9 +354,9 @@ A bind address of `localhost` means this host's own name (its network address), 
 
 | `parley.dns.dnsDir` | the data store | Directory for the TSIG key file, the trust anchors and the root hints (`root.hints`, `name=address` lines; without it the built-in root servers are used) |
 | `parley.dns.zoneDir` | `zones` | Directory of the zone files (`<zone>.txt`); a changed file is reloaded |
-| `parley.dns.masterZone` | required | The primary domain's zone; it serves the listed domains' DMARC report authorizations |
-| `parley.dns.reportAuthorizations` | true | Answer the listed domains' DMARC report authorizations in the master zone (see Listed domains and the shared zone) |
-| `parley.dns.sharedZone` | none | The shared zone's file, served under every listed domain's name and inherited by zones with `$INHERIT` (see Listed domains and the shared zone) |
+| `parley.dns.masterZone` | none | No longer used (there is no primary domain); ignored |
+| `parley.dns.reportAuthorizations` | true | Answer the listed domains' DMARC report authorizations in the zone of the report address (see Domains and the default records) |
+| `parley.dns.sharedZone` | `shared.zone` | The default records' file, served under every domain's name and inherited by zones with `$INHERIT` (see Domains and the default records) |
 | `parley.dns.domainList` | `PropertiesDomainList` when `parley.dns.domainList.file` is set | The class of the domain list (parley-net's `IDomainList`); its settings are `parley.dns.domainList.<name>` |
 | `parley.dns.domainList.file` | none | `PropertiesDomainList`: the properties file holding the list (the mail queue's `queue.properties`) |
 | `parley.dns.domainList.key` | `domains` | `PropertiesDomainList`: the setting in that file that lists the domains, separated by commas or spaces |
@@ -439,7 +448,6 @@ The primary must allow the secondary to transfer the zone (`parley.dns.axfrAllow
 Example, on the secondary:
 
 ```
-parley.dns.masterZone=example.com
 parley.dns.secondaryZones=example.com
 parley.dns.primaryAddress=192.0.2.10
 parley.dns.primaryTsigKey=xfr.example
@@ -478,13 +486,11 @@ Example:
 
 ```
 # primary
-parley.dns.masterZone=example.com
 parley.dns.catalogZone=catalog.example.com
 parley.dns.notify=192.0.2.11, 192.0.2.12
 parley.dns.axfrKeys=xfr.example
 
 # each secondary
-parley.dns.masterZone=example.com
 parley.dns.catalogZone=catalog.example.com
 parley.dns.primaryAddress=192.0.2.10
 parley.dns.primaryTsigKey=xfr.example
@@ -512,7 +518,7 @@ Most keep the rest of their name (`JDns.tcpPort` is `parley.dns.tcpPort`); these
 | 1.x name | 2.0.0 name |
 |---|---|
 | `JDns.dnsPort` | `parley.dns.port` |
-| `JDns.master.zone` | `parley.dns.masterZone` |
+| `JDns.master.zone` | none (no longer used) |
 | `JDns.zone.dir` | `parley.dns.zoneDir` |
 | `JDns.udp.bindAddress` | `parley.dns.udpBindAddress` |
 | `JDns.dump.file` | `parley.dns.udpDumpFile` |
