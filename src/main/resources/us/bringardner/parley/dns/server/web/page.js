@@ -1,5 +1,6 @@
 /*
  * The Parley DNS server's page: its zones and records, the shared zone, and a new zone that inherits it.
+ * It looks as Parley Mail Admin's DNS page does (page.css), in the colours of the host's theme.
  * A host imports it and calls mount(element, { call }), where call(method, path, body) reaches the server
  * and gives a promise of its answer. Every text from the server is put in the page with textContent.
  */
@@ -31,30 +32,33 @@ function relative(name, domain) {
 	return n.endsWith('.' + d) ? n.substring(0, n.length - d.length - 1) : n + '.';
 }
 
+const panel = (title, tools, ...body) => h('section.panel', null, h('header', null, h('h2', null, title), tools), h('div.body', null, body));
+
 export function mount(element, options) {
 	const call = options.call;
 	const status = h('div');
 	const listId = 'parley-dns-zones';
 	const list = h('datalist', { id: listId });
 	const pick = h('input.pick', { type: 'text', list: listId, autocomplete: 'off', spellcheck: 'false', placeholder: 'Type a zone', 'aria-label': 'Zone' });
-	const sharedButton = h('button', { type: 'button', onclick: () => show(SHARED) }, 'Shared zone');
+	const sharedButton = h('button.small', { type: 'button', onclick: () => show(SHARED) }, 'Shared zone');
 	const count = h('span.muted');
-	const newButton = h('button', { type: 'button', onclick: makeZone }, 'New zone');
-	const message = h('p.message', { role: 'status', hidden: true });
+	const newButton = h('button.small', { type: 'button', onclick: makeZone }, 'New zone');
+	const toasts = h('div.toasts', { role: 'status' });
 	const body = h('div');
 	const root = h('div.parley-dns', null,
 		h('p.muted', null, 'A zone\'s own records add to the shared zone\'s, or override them, by name and type. Changes are made on the DNS server at once.'),
-		status, h('div.tools', null, h('span', null, 'Zone'), pick, list, sharedButton, newButton, count), message, body);
+		status, h('div.pager', null, h('span', null, 'Zone'), pick, list, sharedButton, newButton, count), body, toasts);
 	element.replaceChildren(root);
 
 	let current = null;
 	let zone = null;
 	let known = [];
 
+	/** A notice at the bottom right, which goes by itself */
 	function say(text, bad) {
-		message.textContent = text || '';
-		message.hidden = !text;
-		message.classList.toggle('bad', !!bad);
+		const t = h('div.toast.' + (bad ? 'bad' : 'ok'), null, text);
+		toasts.appendChild(t);
+		setTimeout(() => t.remove(), bad ? 9000 : 4500);
 	}
 
 	const fail = e => say(e.message, true);
@@ -76,26 +80,29 @@ export function mount(element, options) {
 		count.textContent = known.length + (known.length === 1 ? ' zone' : ' zones');
 		sharedButton.hidden = !s.sharedZone;
 		newButton.hidden = !s.sharedZone;
-		const reload = h('button', { type: 'button', onclick: async () => {
+		const reload = h('button.small', { type: 'button', onclick: async () => {
 			try {
 				drawStatus(await call('POST', '/reload'));
 				say('Zones read again');
 				if (current) show(current);
 			} catch (e) { fail(e); }
 		} }, 'Reload zones');
-		status.replaceChildren(h('dl.facts', null,
-			h('dt', null, 'State'), h('dd', null, s.state.toLowerCase()),
-			h('dt', null, 'Port'), h('dd', null, s.port),
-			h('dt', null, 'Recursion'), h('dd', null, s.recursion ? 'on (it answers for any name)' : 'off'),
-			h('dt', null, 'Zone folder'), h('dd.mono', null, s.zoneDirectory || ''),
-			s.sharedZone ? [h('dt', null, 'Shared zone'), h('dd.mono', null, s.sharedZone)] : null),
-			...(s.errors || []).map(e => h('p.message.bad', null, e)), reload);
+		const state = s.state === 'RUNNING' ? '.ok' : s.state === 'FAILED' ? '.bad' : '';
+		status.replaceChildren(panel('DNS server', reload,
+			h('dl.facts', null,
+				h('dt', null, 'State'), h('dd', null, h('span.badge' + state, null, s.state.toLowerCase())),
+				h('dt', null, 'Port'), h('dd.mono', null, s.port),
+				h('dt', null, 'Recursion'), h('dd', null, s.recursion ? h('span.warn-text', null, 'on (it answers for any name)') : 'off'),
+				h('dt', null, 'Zones'), h('dd', null, s.zones.length),
+				h('dt', null, 'Zone folder'), h('dd.mono', null, s.zoneDirectory || ''),
+				s.sharedZone ? [h('dt', null, 'Shared zone'), h('dd.mono', null, s.sharedZone)] : null),
+			(s.errors || []).map(e => h('div.err', null, e))));
 	}
 
 	async function show(name) {
 		current = name;
 		pick.value = name === SHARED ? '' : name;
-		sharedButton.classList.toggle('chosen', name === SHARED);
+		sharedButton.classList.toggle('primary', name === SHARED);
 		try {
 			const z = await call('GET', name === SHARED ? '/shared' : '/zones/' + encodeURIComponent(name));
 			if (current !== name) return; // another was chosen meanwhile
@@ -115,7 +122,7 @@ export function mount(element, options) {
 	function draw() {
 		const z = zone;
 		if (!shared() && !z.exists) {
-			body.replaceChildren(h('p', null, 'The server has no zone ' + z.domain + '.'));
+			body.replaceChildren(panel(z.domain, null, h('p', null, 'The server has no zone ' + z.domain + '.')));
 			return;
 		}
 		const about = shared()
@@ -128,7 +135,7 @@ export function mount(element, options) {
 				: 'Serial ' + z.serial + '.';
 		const locked = !shared() && z.readOnly;
 		const types = (z.types || []).map(t => t.name);
-		const button = (label, action, danger) => h('button' + (danger ? '.danger' : ''), { type: 'button', onclick: action }, label);
+		const button = (label, action, danger) => h('button.small' + (danger ? '.danger' : ''), { type: 'button', onclick: action }, label);
 		const actions = r => {
 			if (locked || !types.includes(r.type)) return null;
 			if (r.inherited) return button('Override', () => edit(r));
@@ -136,15 +143,15 @@ export function mount(element, options) {
 		};
 		body.replaceChildren(
 			h('p.muted', null, about),
-			locked ? h('p.message', null, 'These records can\'t be changed here: ' + z.readOnly) : '',
-			locked ? '' : h('p', null, button('Add record', () => edit(null))),
-			h('div.wrap', null, h('table', null,
-				h('thead', null, h('tr', null, ['Name', 'Type', 'TTL', 'Value'].map(t => h('th', null, t)),
-					shared() ? null : h('th', null, 'From'), h('th', null, ''))),
-				h('tbody', null, z.records.map(r => h('tr' + (r.inherited ? '.inherited' : ''), null,
-					h('td.mono', null, nameOf(r)), h('td', null, r.type), h('td', null, r.ttl), h('td.mono', null, r.data),
-					shared() ? null : h('td', null, r.inherited ? 'inherited' : 'own'),
-					h('td.actions', null, actions(r))))))));
+			locked ? h('div.banner', null, 'These records can\'t be changed here: ' + z.readOnly) : '',
+			panel('Records', locked ? null : h('button.small', { type: 'button', onclick: () => edit(null) }, 'Add record'),
+				h('div.table-wrap', null, h('table', null,
+					h('thead', null, h('tr', null, ['Name', 'Type', 'TTL', 'Value'].map(t => h('th', null, t)),
+						shared() ? null : h('th', null, ''), h('th', null, ''))),
+					h('tbody', null, z.records.map(r => h('tr' + (r.inherited ? '.inherited' : ''), null,
+						h('td.mono', null, nameOf(r)), h('td.mono', null, r.type), h('td.mono', null, r.ttl), h('td.mono', null, r.data),
+						shared() ? null : h('td', null, r.inherited ? h('span.badge', null, 'inherited') : h('span.badge.ok', null, 'own')),
+						h('td.actions', null, actions(r)))))))));
 	}
 
 	/**
@@ -153,30 +160,37 @@ export function mount(element, options) {
 	 */
 	function ask(title, content, okLabel, onOk) {
 		return new Promise(resolve => {
-			const problem = h('p.message.bad', { hidden: true });
-			const ok = h('button', { type: 'submit' }, okLabel);
+			const problem = h('div.error');
+			const ok = h('button.primary', { type: 'submit' }, okLabel);
 			const cancel = h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel');
-			const form = h('form', null, h('h3', null, title), content, problem, h('p.buttons', null, cancel, ok));
-			const dialog = h('dialog.parley-dns-dialog', null, form);
+			const x = h('button.x', { type: 'button', title: 'Close', 'aria-label': 'Close', onclick: () => dialog.close() }, '\u00d7');
+			const form = h('form', null, h('header', null, h('h2', null, title), x),
+				h('div.body', null, content, problem), h('footer', null, cancel, ok));
+			const dialog = h('dialog.modal', null, form);
 			let result = null;
 			form.addEventListener('submit', async ev => {
 				ev.preventDefault();
+				problem.textContent = '';
 				ok.disabled = true;
 				try {
 					result = await onOk();
 					dialog.close();
 				} catch (e) {
-					ok.disabled = false;
 					problem.textContent = e.message;
-					problem.hidden = false;
+				} finally {
+					ok.disabled = false;
 				}
 			});
+			// a click on what is behind the dialog cancels it
+			dialog.addEventListener('mousedown', ev => { if (ev.target === dialog) dialog.close(); });
 			dialog.addEventListener('close', () => {
 				dialog.remove();
 				resolve(result);
 			});
 			root.appendChild(dialog);
 			dialog.showModal();
+			const first = form.querySelector('.body input, .body select, .body textarea') || ok;
+			first.focus();
 		});
 	}
 
@@ -201,10 +215,12 @@ export function mount(element, options) {
 		const ttl = h('input', { type: 'number', min: '0', value: r ? String(r.ttl) : '3600' });
 		const values = h('textarea', { rows: changing ? '2' : '4', spellcheck: 'false' });
 		values.value = changing ? r.data : r ? zone.records.filter(x => x.name === r.name && x.type === r.type && x.inherited).map(x => x.data).join('\n') : '';
-		const example = h('p.muted.mono');
+		const example = h('div.muted.mono');
 		const hint = () => {
 			const t = types.find(x => x.name === type.value);
-			example.textContent = t && t.example ? 'Example: ' + t.example : '';
+			const ex = t && t.example ? t.example : '';
+			values.placeholder = (changing ? '' : 'One per line, ') + 'e.g. ' + ex;
+			example.textContent = ex ? 'Example: ' + ex : '';
 		};
 		type.addEventListener('change', hint);
 		hint();
@@ -214,8 +230,8 @@ export function mount(element, options) {
 			: soa ? 'The serial is raised by itself if you don\'t give a higher one.'
 			: 'Change any field. The TTL becomes the TTL of every record of the new name and type.';
 		const lines = () => values.value.split('\n').map(x => x.trim()).filter(x => x);
-		const answer = await ask(title, [h('p.muted', null, note), row('Name', name), row('Type', type), row('TTL (s)', ttl),
-			row(changing ? 'Value' : 'Values', values), example], 'Save', () => changing
+		const answer = await ask(title, [h('p.muted', null, note), h('div.form', null, row('Name', name), row('Type', type), row('TTL (s)', ttl),
+			row(changing ? 'Value' : 'Values', values), example)], 'Save', () => changing
 				? call('POST', path('change'), { name: r.name, type: r.type, data: r.data, newName: name.value, newType: type.value, ttl: ttl.value, newData: lines().join(' ') })
 				: call('POST', path('add'), { name: name.value, type: type.value, ttl: ttl.value, values: lines() }));
 		if (answer) {
@@ -239,7 +255,7 @@ export function mount(element, options) {
 	async function makeZone() {
 		const name = h('input', { type: 'text', placeholder: 'example.com', spellcheck: 'false' });
 		const answer = await ask('New zone', [h('p.muted', null, 'The zone serves every record of the shared zone under its own name; you add or override records afterwards.'),
-			row('Domain', name)], 'Make the zone', () => {
+			h('div.form', null, row('Domain', name))], 'Make the zone', () => {
 			if (!name.value.trim()) throw new Error('Give the domain\'s name');
 			return call('POST', '/zones/' + encodeURIComponent(plain(name.value.trim())));
 		});
@@ -256,7 +272,7 @@ export function mount(element, options) {
 			const name = wanted || (current === SHARED ? SHARED : known.includes(current) ? current : known[0]);
 			if (name) await show(name);
 			else if (s.sharedZone) await show(SHARED);
-			else body.replaceChildren(h('p', null, 'No zones'));
+			else body.replaceChildren(h('div.empty', null, 'No zones'));
 		} catch (e) { fail(e); }
 	}
 
