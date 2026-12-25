@@ -89,7 +89,7 @@ class DnsWebInterface implements WebInterface {
 	}
 
 	/** Who makes a change, for the journal (a comment line) and the log: no control characters */
-	private static String from(String user) {
+	static String from(String user) {
 		return "web page user " + (user == null || user.isEmpty() ? "unknown" : user.replaceAll("\\p{Cntrl}", "?"));
 	}
 
@@ -255,7 +255,7 @@ class DnsWebInterface implements WebInterface {
 		return s.getFile();
 	}
 
-	private void changeShared(String op, Map<String, Object> q, String from) throws IOException, JsonException {
+	void changeShared(String op, Map<String, Object> q, String from) throws IOException, JsonException {
 		FileSource f = sharedFile();
 		log(from + ": default records " + op + " " + q);
 		synchronized (server) {
@@ -313,7 +313,7 @@ class DnsWebInterface implements WebInterface {
 
 	// ---- records, changed as a dynamic update changes them ----
 
-	private void changeZone(String d, String op, Map<String, Object> q, String from) throws IOException, JsonException {
+	void changeZone(String d, String op, Map<String, Object> q, String from) throws IOException, JsonException {
 		log(from + ": zone " + d + " " + op + " " + q);
 		// one change at a time: what is read here is what the update changes
 		synchronized (server) {
@@ -490,7 +490,7 @@ class DnsWebInterface implements WebInterface {
 	}
 
 	/** The owner name in the domain: @ or empty is the domain, a relative name is below it */
-	private static String owner(String name, String domain) {
+	static String owner(String name, String domain) {
 		String n = name == null ? "" : name.trim();
 		if (n.isEmpty() || n.equals("@")) {
 			return domain;

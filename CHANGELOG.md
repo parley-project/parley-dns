@@ -2,6 +2,13 @@
 
 ## parley-dns 2.0.0 (unreleased)
 
+### Added (2026-12-25: DNS records handed over by other servers)
+
+- **`DnsServer.getAdminRequestConsumer()`** (parley-net's admin requests) takes the label `dns.record`: lines of
+  `name:`, `type:`, `value:`, and optionally `ttl:` and `domain:`. Without a domain the record goes into the default
+  records. A record already there counts as done; another value at the same name and type is refused. A server that
+  gets zones from a primary takes none.
+
 ### Changed (2026-12-24: the system's domains and the default records)
 
 - **The domains served are the user registry's** when the server has one; `parley.dns.domainList.file` is then not used.

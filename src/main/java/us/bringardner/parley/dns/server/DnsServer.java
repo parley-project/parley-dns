@@ -1794,6 +1794,15 @@ public class DnsServer extends ParleyServer
 		return new DnsWebInterface(this);
 	}
 
+	/**
+	 * DNS records another server hands over (label {@code dns.record}), see {@link DnsRecordRequests}. None on a server
+	 * that gets zones from a primary: records are changed there.
+	 */
+	@Override
+	public us.bringardner.parley.net.server.AdminRequestConsumer getAdminRequestConsumer() {
+		return secondaries == null ? new DnsRecordRequests(this) : null;
+	}
+
 	/** The management bean ({@link DnsServerMXBean}) for this server, to register with any MBean server */
 	public Object managementBean() throws javax.management.NotCompliantMBeanException {
 		return new javax.management.StandardMBean(new DnsServerManagement(this), DnsServerMXBean.class, true);
