@@ -3741,7 +3741,7 @@ public class DnsServer extends ParleyServer
 				.unit(TimeUnit.SECONDS).advanced(true).build());
 
 		s = "DNSSEC";
-		ret.add(path(PROP_DNSSEC_KEY_DIR, s, "Key folder", "The zones' keys. Empty: the zone folder.").build());
+		ret.add(text(PROP_DNSSEC_KEY_DIR, s, "Key folder", "The zones' keys. Empty: the zone folder.").build());
 		ret.add(span(PROP_DNSSEC_VALIDITY, s, "Signature lifetime", "A number alone is seconds.", "14d").unit(TimeUnit.SECONDS).build());
 		ret.add(list(PROP_DNSSEC_NSEC3, s, "NSEC3 zones", "Zones signed with NSEC3, or * for all.").advanced(true).build());
 		ret.add(number(PROP_DNSSEC_NSEC3_ITERATIONS, s, "NSEC3 iterations", "Extra hash iterations.", "0").min(0).max(100).advanced(true).build());
