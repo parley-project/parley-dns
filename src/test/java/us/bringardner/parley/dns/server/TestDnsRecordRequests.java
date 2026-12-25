@@ -100,6 +100,26 @@ public class TestDnsRecordRequests {
 
 	@ParameterizedTest
 	@ValueSource(strings = { TestFiles.LOCAL, TestFiles.MEMORY })
+	public void aRecordForEveryDomainReachesThoseWithoutTheDefaultRecords(String fs) throws Exception {
+		start(fs);
+		String details = "name: note\ntype: TXT\nvalue: hello";
+		assertEquals(0, data("primary.test", "note.primary.test").size());
+		take(details);
+		assertEquals(1, data("primary.test", "note.primary.test").size(), "it has records of its own only");
+		assertEquals(1, data("child.test", "note.child.test").size(), "it uses the default records");
+		take(details);
+		assertEquals(1, data("primary.test", "note.primary.test").size());
+
+		// a different one in a domain is left, and said; the rest are done
+		take("domain: primary.test\nname: other\ntype: TXT\nvalue: mine");
+		IllegalStateException e = assertThrows(IllegalStateException.class, () -> take("name: other\ntype: TXT\nvalue: all"));
+		assertTrue(e.getMessage().startsWith("Added, but not for primary.test ("), e.getMessage());
+		assertEquals(1, data("child.test", "other.child.test").size());
+		assertEquals(1, data("primary.test", "other.primary.test").size());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { TestFiles.LOCAL, TestFiles.MEMORY })
 	public void aRecordForOneDomain(String fs) throws Exception {
 		start(fs);
 		String file = TestFiles.read(dir.getChild("shared.zone"));

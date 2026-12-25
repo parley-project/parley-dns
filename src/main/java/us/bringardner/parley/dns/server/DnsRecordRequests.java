@@ -1,6 +1,7 @@
 package us.bringardner.parley.dns.server;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -9,6 +10,7 @@ import java.util.Set;
 
 import us.bringardner.parley.dns.DNS;
 import us.bringardner.parley.dns.Txt;
+import us.bringardner.parley.json.JsonException;
 import us.bringardner.parley.net.server.AdminRequestConsumer;
 
 /**
@@ -19,8 +21,10 @@ import us.bringardner.parley.net.server.AdminRequestConsumer;
  * type: TXT                    required
  * value: v=DKIM1; k=rsa; p=... required; for TXT and SPF the plain text (no quotes, any length), else as in a zone file
  * ttl: 3600                    optional, seconds
- * domain: example.com          optional; without it the record goes into the default records, for every domain using them
+ * domain: example.com          optional; without it the record is for every domain
  * </pre>
+ * A record for every domain goes into the default records, and into the records of each listed domain that does not use
+ * them (with no list, of each such zone that isn't a reverse one).
  * A record that is there already counts as done. One of the same name and type with another value is refused, for a
  * person to sort out on the DNS page. The changes are made as the DNS page makes them.
  */
@@ -64,29 +68,25 @@ class DnsRecordRequests implements AdminRequestConsumer {
 		try {
 			// one change at a time: what is looked at here is what is changed
 			synchronized (server) {
-				boolean other = false;
-				for (DnsRecordInfo r : existing(domain, name)) {
-					if (r.getType().equals(type)) {
-						if (same(type, r.getData(), data)) {
-							return;
-						}
-						other = true;
-					}
-				}
-				if (other) {
-					throw new IllegalStateException("There is a different " + type + " record at " + name
-							+ " already; change or delete it on the DNS page first");
-				}
 				Map<String, Object> change = new LinkedHashMap<>();
 				change.put("name", name);
 				change.put("type", type);
 				change.put("ttl", q.getOrDefault("ttl", DEFAULT_TTL));
 				change.put("values", List.of(data));
-				DnsWebInterface page = new DnsWebInterface(server);
+				add(domain, change, user);
 				if (domain.isEmpty()) {
-					page.changeShared("add", change, DnsWebInterface.from(user));
-				} else {
-					page.changeZone(domain, "add", change, DnsWebInterface.from(user));
+					// every domain: those with records of their own only don't get the default ones
+					List<String> refused = new ArrayList<>();
+					for (String d : withoutDefaults()) {
+						try {
+							add(d, change, user);
+						} catch (IllegalStateException | IllegalArgumentException | IOException e) {
+							refused.add(d + " (" + e.getMessage() + ")");
+						}
+					}
+					if (!refused.isEmpty()) {
+						throw new IllegalStateException("Added, but not for " + String.join(", ", refused));
+					}
 				}
 			}
 		} catch (IOException e) {
@@ -94,6 +94,50 @@ class DnsRecordRequests implements AdminRequestConsumer {
 		} finally {
 			thread.setContextClassLoader(callers);
 		}
+	}
+
+	/** add the record to the default records (an empty domain) or to a domain's own, unless it is there already */
+	private void add(String domain, Map<String, Object> change, String user) throws IOException {
+		String name = (String) change.get("name");
+		String type = (String) change.get("type");
+		String data = (String) ((List<?>) change.get("values")).get(0);
+		boolean other = false;
+		for (DnsRecordInfo r : existing(domain, name)) {
+			if (r.getType().equals(type)) {
+				if (same(type, r.getData(), data)) {
+					return;
+				}
+				other = true;
+			}
+		}
+		if (other) {
+			throw new IllegalStateException("There is a different " + type + " record at " + name
+					+ " already; change or delete it on the DNS page first");
+		}
+		DnsWebInterface page = new DnsWebInterface(server);
+		try {
+			if (domain.isEmpty()) {
+				page.changeShared("add", change, DnsWebInterface.from(user));
+			} else {
+				page.changeZone(domain, "add", change, DnsWebInterface.from(user));
+			}
+		} catch (JsonException e) {
+			throw new IllegalStateException(String.valueOf(e.getMessage()), e);
+		}
+	}
+
+	/** the domains served that do not get the default records */
+	private List<String> withoutDefaults() {
+		Set<String> listed = server.getListedDomains();
+		List<String> ret = new ArrayList<>();
+		server.getZones().forEach((key, zone) -> {
+			String d = key.toLowerCase(Locale.ROOT).replaceAll("\\.+$", "");
+			if (zone.getInheritFrom() == null && (listed.isEmpty() ? !d.endsWith(".arpa") : listed.contains(d))) {
+				ret.add(d);
+			}
+		});
+		java.util.Collections.sort(ret);
+		return ret;
 	}
 
 	/** the records at the name, of the default records or of a domain (its own and those it gets from the default ones) */

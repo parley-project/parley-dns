@@ -8,6 +8,7 @@
   `name:`, `type:`, `value:`, and optionally `ttl:` and `domain:`. Without a domain the record goes into the default
   records. A record already there counts as done; another value at the same name and type is refused. A server that
   gets zones from a primary takes none.
+- A record for every domain (no `domain:` line) also goes into the listed domains that don't use the default records.
 
 ### Changed (2026-12-24: the system's domains and the default records)
 
