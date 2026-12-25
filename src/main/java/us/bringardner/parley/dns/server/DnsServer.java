@@ -3707,9 +3707,9 @@ public class DnsServer extends ParleyServer
 		ret.add(number(PROP_TCP_BACKLOG, s, "TCP listen backlog", "How many connections may wait to be accepted.", "10").min(0).advanced(true).build());
 
 		s = SettingSections.STORAGE;
-		ret.add(path(PROP_DNS_DIR, s, "DNS folder", "Holds the root hints and key files. Empty: the data store. A relative path is in the data store.").build());
-		ret.add(path(PROP_ZONE_DIR, s, "Zone folder", "The folder of the zone files, <domain>.txt. A relative path is in the data store.").defaultValue("zones").build());
-		ret.add(path(PROP_SHARED_ZONE, s, "Default records file", "Records every domain has unless switched off. Made if missing; empty: shared.zone.").build());
+		ret.add(text(PROP_DNS_DIR, s, "DNS folder", "Holds the root hints and key files. Empty: the data store. A relative path is in the data store.").build());
+		ret.add(text(PROP_ZONE_DIR, s, "Zone folder", "The folder of the zone files, <domain>.txt. A relative path is in the data store.").defaultValue("zones").build());
+		ret.add(text(PROP_SHARED_ZONE, s, "Default records file", "Records every domain has unless switched off. Made if missing; empty: shared.zone.").build());
 		ret.add(text(PROP_DOMAIN_LIST, s, "Domain list class", "Only to replace the user registry's domains: a class that lists the domains to serve.").advanced(true).build());
 		ret.add(text(PROP_CATALOG_ZONE, s, "Catalog zone", "A zone listing a primary's zones (RFC 9432).").advanced(true).build());
 		ret.add(text(PROP_FILE_SOURCE, s, "File system", "The type of file system the server's files are on. Empty: the local disk.").advanced(true).build());
