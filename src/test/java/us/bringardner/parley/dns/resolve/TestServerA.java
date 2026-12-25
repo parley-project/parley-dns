@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Tag;
 
 import us.bringardner.parley.dns.A;
 import us.bringardner.parley.dns.ByteBuffer;
@@ -50,6 +51,7 @@ import us.bringardner.parley.dns.Section;
  * every query with an A record for the name asked, after a random delay so
  * that concurrent answers come back out of order.
  */
+@Tag("smoke")
 public class TestServerA {
 
 	/** Minimal UDP DNS responder on 127.0.0.1 (random port). */

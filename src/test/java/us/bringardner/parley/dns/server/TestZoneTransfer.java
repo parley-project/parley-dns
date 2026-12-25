@@ -47,6 +47,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.Tag;
 
 import us.bringardner.parley.core.util.AddressMatcher;
 import us.bringardner.parley.dns.ByteBuffer;
@@ -63,6 +64,7 @@ import us.bringardner.parley.logging.testing.ErrorsExpected;
  * Zone transfers (AXFR, RFC 5936) and NOTIFY (RFC 1996) (rec #41).
  */
 @ErrorsExpected
+@Tag("smoke")
 public class TestZoneTransfer {
 
 	@TempDir

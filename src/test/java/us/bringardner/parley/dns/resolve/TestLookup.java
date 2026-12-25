@@ -40,6 +40,7 @@ import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Tag;
 
 import us.bringardner.parley.dns.A;
 import us.bringardner.parley.dns.AAAA;
@@ -59,6 +60,7 @@ import us.bringardner.parley.logging.testing.ErrorsExpected;
  * Offline tests of Lookup: answers come from a map instead of the network.
  */
 @ErrorsExpected
+@Tag("smoke")
 public class TestLookup {
 
 	private final Map<String, Message> answers = new HashMap<String, Message>();
