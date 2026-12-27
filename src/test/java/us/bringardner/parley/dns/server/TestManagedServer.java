@@ -104,6 +104,31 @@ public class TestManagedServer {
 		}
 	}
 
+	/** A parley-dns.properties left in the settings folder is nothing to a managed server */
+	@Test
+	public void aManagedServerLeavesTheDefaultFileAlone() throws Exception {
+		String marker = "parley.dns.test.leftOver";
+		FileSource folder = TestFiles.newFolder(tmp, "conf");
+		try(Writer w = TestFiles.writer(folder.getChild("parley-dns.properties"))) {
+			w.write(marker + "=read\n");
+		}
+		DnsServer managed = new DnsServer() {
+			@Override
+			protected String getSettingsFolder() {
+				return folder.getAbsolutePath();
+			}
+		};
+		managed.setReadDefaultSettingsFiles(false);
+		managed.applySettings(settings(null));
+		try {
+			managed.startAndWait(30_000);
+			assertEquals(null, managed.getProperty(marker));
+		} finally {
+			managed.stop(10_000);
+			us.bringardner.parley.core.BaseObject.clearSettings();
+		}
+	}
+
 	@Test
 	public void aServerThatCantStartSaysWhy() throws Exception {
 		server.applySettings(settings(tmp.resolve("no-such-folder").toString()));

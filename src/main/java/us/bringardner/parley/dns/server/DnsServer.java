@@ -515,11 +515,15 @@ public class DnsServer extends ParleyServer
 	 * For a server alone in its JVM: load the settings file (the one parley.dns.configFile names,
 	 * else parley-dns.properties in Parley's administrator folder: /etc/parley, %ProgramData%\Parley
 	 * or $PARLEY_CONF's) into the system properties; system properties already set win.
+	 * A managed server ({@link #setReadDefaultSettingsFiles(boolean)}) reads only a file that is named.
 	 */
 	private void loadSettingsFile() throws IOException {
 		String propertyFile = getProperty(PROP_DNS_PROPERTIES);
 		boolean named = propertyFile != null && !propertyFile.trim().isEmpty();
-		String where = named ? propertyFile.trim() : us.bringardner.parley.plugin.PluginFolders.confDir()+"/"+DEFAULT_PROPERTIES_FILE_NAME;
+		if( !named && !isReadDefaultSettingsFiles() ) {
+			return;
+		}
+		String where = named ? propertyFile.trim() : getSettingsFolder()+"/"+DEFAULT_PROPERTIES_FILE_NAME;
 		// (a file that is named has to be there; the default file needn't be)
 		us.bringardner.parley.core.SettingsFile found = named ? readSettingsFile(where) : findSettingsFile(where);
 		if( found != null ) {
