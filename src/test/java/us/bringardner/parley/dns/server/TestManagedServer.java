@@ -104,9 +104,9 @@ public class TestManagedServer {
 		}
 	}
 
-	/** A parley-dns.properties left in the settings folder is nothing to a managed server */
+	/** A parley-dns.properties left in the settings folder is not read: only a named file is */
 	@Test
-	public void aManagedServerLeavesTheDefaultFileAlone() throws Exception {
+	public void noDefaultFileIsRead() throws Exception {
 		String marker = "parley.dns.test.leftOver";
 		FileSource folder = TestFiles.newFolder(tmp, "conf");
 		try(Writer w = TestFiles.writer(folder.getChild("parley-dns.properties"))) {
@@ -118,7 +118,6 @@ public class TestManagedServer {
 				return folder.getAbsolutePath();
 			}
 		};
-		managed.setReadDefaultSettingsFiles(false);
 		managed.applySettings(settings(null));
 		try {
 			managed.startAndWait(30_000);

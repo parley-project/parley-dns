@@ -88,6 +88,7 @@ public class TestDns implements DNS {
 		System.setProperty(DnsServer.PROP_ZONE_DIR, Fixtures.file("TestFiles/zones").getPath());
 		System.setProperty("parley.log.level","ERROR");
 		server = new DnsServer();
+		server.loadSettings();
 		server.setRecursionAvailable(false);
 		server.start();
 		//  Throws (failing this class only) if the server can't start.

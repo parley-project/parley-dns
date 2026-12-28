@@ -90,7 +90,6 @@ public class DnsServer extends ParleyServer
 	public static final String DEFAULT_SHARED_ZONE = "shared.zone";
 	private boolean primaryDomainNoted;
 	public static final String PROP_DNS_PROPERTIES = "parley.dns.configFile";
-	private static final String DEFAULT_PROPERTIES_FILE_NAME = "parley-dns.properties";
 	public static final String PROP_DEBUG = "parley.dns.debug";
 	public static final String PROP_JDNS_RA = "parley.dns.recursionAvailable";
 
@@ -511,38 +510,12 @@ public class DnsServer extends ParleyServer
 	 * @throws IOException 
 	 */
 
-	/**
-	 * For a server alone in its JVM: load the settings file (the one parley.dns.configFile names,
-	 * else parley-dns.properties in Parley's administrator folder: /etc/parley, %ProgramData%\Parley
-	 * or $PARLEY_CONF's) into the system properties; system properties already set win.
-	 * A managed server ({@link #setReadDefaultSettingsFiles(boolean)}) reads only a file that is named.
-	 */
-	private void loadSettingsFile() throws IOException {
-		String propertyFile = getProperty(PROP_DNS_PROPERTIES);
-		boolean named = propertyFile != null && !propertyFile.trim().isEmpty();
-		if( !named && !isReadDefaultSettingsFiles() ) {
-			return;
-		}
-		String where = named ? propertyFile.trim() : getSettingsFolder()+"/"+DEFAULT_PROPERTIES_FILE_NAME;
-		// (a file that is named has to be there; the default file needn't be)
-		us.bringardner.parley.core.SettingsFile found = named ? readSettingsFile(where) : findSettingsFile(where);
-		if( found != null ) {
-			log("Loading properties from "+where);
-			addSettings(found.getProperties());
-		} else {
-			log("Properties do not exist file="+where);
-		}
-	}
-
 	public void initServer() throws IOException 	{
 
 		if(UDPProcs != null ) {
 			logError("init called when UDPProcs is not null");
 			return;
 		}
-
-		//  The server loads its settings file into the system properties.
-		loadSettingsFile();
 
 		String tmp = null;
 
@@ -1768,8 +1741,7 @@ public class DnsServer extends ParleyServer
 				System.getProperty(PROP_EXIT_ON_FATAL_ERROR,"true").trim()));
 
 		//  The DNS server alone in this process (parley-net's ServerMain.run): its settings are
-		//  parley-dns.properties in the settings folder, or the file parley.dns.configFile names, and the
-		//  command line. Its management bean is on the platform MBean server
+		//  the environment, the command line and the file parley.dns.configFile names. Its management bean is on the platform MBean server
 		//  (us.bringardner.parley:type=Dns,name=dns).
 		javax.management.MBeanServer mbeans = java.lang.management.ManagementFactory.getPlatformMBeanServer();
 		us.bringardner.parley.net.server.ServerMain.run("DnsServer", args,

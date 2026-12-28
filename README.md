@@ -167,9 +167,8 @@ shared zone's file and a new domain's zone file are written by whoever manages t
 checks (as the server does) and writes their text, with no file access of its own; after writing, call
 `reload()` to have them served at once (the server also reads a changed file at its next maintenance round).
 
-`DnsServer.main` runs the DNS server alone in its process with parley-net's `ServerMain.run`: settings from
-`parley-dns.properties` in the settings folder (or the file `parley.dns.configFile` names), the JVM's `-D` options and
-the command line; its `Dns` bean (`us.bringardner.parley:type=Dns,name=dns`) is on the platform MBean server while it
+`DnsServer.main` runs the DNS server alone in its process with parley-net's `ServerMain.run`: settings from the environment, the
+JVM's `-D` options, the command line and the file `parley.dns.configFile` names (no file is read unless it is named); its `Dns` bean (`us.bringardner.parley:type=Dns,name=dns`) is on the platform MBean server while it
 runs (reach it with the JVM's `com.sun.management.jmxremote.*` settings). An application that runs servers can make
 the DNS server from a configuration of its own (the server then reads only that, its TCP server and the
 resolver too); for an example, see parley-mail-admin's `DnsMain`. One DNS server runs in a JVM (the resolver and
@@ -349,7 +348,7 @@ A bind address of `localhost` means this host's own name (its network address), 
 
 | Property | Default | Meaning |
 |---|---|---|
-| `parley.dns.configFile` | `parley-dns.properties` in Parley's administrator folder (`/etc/parley`, Windows `%ProgramData%\Parley`, or the folder of `$PARLEY_CONF`) | The properties file to load at startup |
+| `parley.dns.configFile` | none | The properties file `loadSettings()` reads. It has to exist. |
 | `parley.dns.fileSource` | the default file system (the local disk) | The file system of the server's files: a parley-files factory type (`sftp`, `jdbc`, `memory`...), with its connection settings as `parley.dns.fileSource.<key>` (a secret as a reference, `@file:...` or `@keychain:...`). Every file and folder setting below is a path on it, or a `filesource:` URL (a file system of its own) |
 
 | `parley.dns.dnsDir` | the data store | Directory for the TSIG key file, the trust anchors and the root hints (`root.hints`, `name=address` lines; without it the built-in root servers are used) |

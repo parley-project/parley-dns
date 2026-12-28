@@ -2,10 +2,9 @@
 
 ## parley-dns 2.0.0 (unreleased)
 
-### Changed (2026-12-27: a managed DNS server reads no default settings file)
+### Changed (2026-12-28: a DNS server reads no default settings file)
+- `DnsServer` reads no default settings file. A start reads no file: `loadSettings()` reads the one `parley.dns.configFile` names. A server that relied on `parley-dns.properties` in the settings folder has to name it.
 - The command-line DNS server calls `loadSettings` before it starts.
-- A `DnsServer` run by the server manager no longer reads `parley-dns.properties` from the settings folder. A file named
-  by `parley.dns.configFile` is still read.
 
 ### Added (2026-12-25: DNS records handed over by other servers)
 
