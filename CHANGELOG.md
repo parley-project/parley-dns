@@ -2,6 +2,12 @@
 
 ## parley-dns 2.0.0 (unreleased)
 
+### Fixed (2026-12-28: every DNS setting has a descriptor)
+- Resolver settings (`parley.dns.resolvers`, `parley.dns.dnssecValidation`, the cache settings and the others) in a
+  config file or an environment variable had no effect: they have descriptors now, so `loadSettings()` gives them to the
+  resolver. The same descriptors cover the TCP thread count, the read timeout, TSIG keys, the UDP dump file and the
+  domain list's file and key.
+
 ### Changed (2026-12-28: a DNS server reads no default settings file)
 - `DnsServer` reads no default settings file. A start reads no file: `loadSettings()` reads the one `parley.dns.configFile` names. A server that relied on `parley-dns.properties` in the settings folder has to name it.
 - The command-line DNS server calls `loadSettings` before it starts.

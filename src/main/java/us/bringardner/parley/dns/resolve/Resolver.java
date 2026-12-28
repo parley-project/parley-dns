@@ -55,9 +55,9 @@ import us.bringardner.parley.io.IoUtils;
 
 public class Resolver  extends DnsBaseClass
 {
-	private static final String PROP_MAX_DNS_CACHE_AGE = "parley.dns.maxCacheAge";
+	public static final String PROP_MAX_DNS_CACHE_AGE = "parley.dns.maxCacheAge";
 
-	private static final String PROP_RESOLVER_COUNT = "parley.dns.resolvers";
+	public static final String PROP_RESOLVER_COUNT = "parley.dns.resolvers";
 	public static final String PROP_MAX_CACHE_ENTRIES = "parley.dns.maxCacheEntries";
 	/** How often expired cache entries are removed, a duration (default 60s). */
 	public static final String PROP_CACHE_SWEEP_INTERVAL = "parley.dns.cacheSweepInterval";

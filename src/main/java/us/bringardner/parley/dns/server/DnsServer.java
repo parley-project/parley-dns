@@ -46,6 +46,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import us.bringardner.parley.core.util.AddressMatcher;
+import us.bringardner.parley.dns.resolve.ResolverThread;
 import us.bringardner.parley.dns.Cname;
 import us.bringardner.parley.dns.DNS;
 import us.bringardner.parley.dns.Edns;
@@ -3691,12 +3692,15 @@ public class DnsServer extends ParleyServer
 		ret.add(number(PROP_TCP_PORT, s, "TCP port", "Empty: the port above.", null).min(0).max(65535).advanced(true).build());
 		ret.add(text(PROP_TCP_BIND_ADDRESS, s, "TCP bind address", "Empty: the bind address above.").advanced(true).build());
 		ret.add(number(PROP_TCP_BACKLOG, s, "TCP listen backlog", "How many connections may wait to be accepted.", "10").min(0).advanced(true).build());
+		ret.add(number(PROP_TCP_PROC_COUNT, s, "TCP threads", "Threads that watch the TCP connections.", "1").min(1).advanced(true).build());
 
 		s = SettingSections.STORAGE;
 		ret.add(text(PROP_DNS_DIR, s, "DNS folder", "Holds the root hints and key files. Empty: the data store. A relative path is in the data store.").build());
 		ret.add(text(PROP_ZONE_DIR, s, "Zone folder", "The folder of the zone files, <domain>.txt. A relative path is in the data store.").defaultValue("zones").build());
 		ret.add(text(PROP_SHARED_ZONE, s, "Default records file", "Records every domain has unless switched off. Made if missing; empty: shared.zone.").build());
 		ret.add(text(PROP_DOMAIN_LIST, s, "Domain list class", "Only to replace the user registry's domains: a class that lists the domains to serve.").advanced(true).build());
+		ret.add(path(PROP_DOMAIN_LIST+"."+PropertiesDomainList.FILE, s, "Domain list file", "A properties file that lists the domains, where there is no user registry.").advanced(true).build());
+		ret.add(text(PROP_DOMAIN_LIST+"."+PropertiesDomainList.KEY, s, "Domain list key", "The name in that file whose value lists the domains.").advanced(true).build());
 		ret.add(text(PROP_CATALOG_ZONE, s, "Catalog zone", "A zone listing a primary's zones (RFC 9432).").advanced(true).build());
 		ret.add(text(PROP_FILE_SOURCE, s, "File system", "The type of file system the server's files are on. Empty: the local disk.").advanced(true).build());
 
@@ -3708,7 +3712,8 @@ public class DnsServer extends ParleyServer
 
 		s = SettingSections.TIMEOUTS;
 		ret.add(span(PROP_TCP_IDLE_TIMEOUT, s, "TCP idle time", "An idle TCP connection is closed after this long.", "10s").build());
-		ret.add(span(PROP_UDP_TIMEOUT, s, "UDP read timeout", "Empty: 5s.", null).advanced(true).build());
+		ret.add(span(PROP_UDP_TIMEOUT, s, "UDP read timeout", "Empty: the read timeout.", null).advanced(true).build());
+		ret.add(span(PROP_TIMEOUT, s, "Read timeout", "For UDP, unless it has its own.", "5s").advanced(true).build());
 
 		s = "Zone transfers and updates";
 		ret.add(list(PROP_AXFR_ALLOW, s, "May transfer zones", "Addresses and networks allowed to transfer zones.").build());
@@ -3723,6 +3728,7 @@ public class DnsServer extends ParleyServer
 		ret.add(list(PROP_UPDATE_KEYS, s, "Update keys", "TSIG key names whose signed updates may change zones.").build());
 		ret.add(list(PROP_UPDATE_ALLOW, s, "May update unsigned", "Addresses allowed to send unsigned updates.").advanced(true).build());
 		ret.add(path(PROP_TSIG_KEY_FILE, s, "TSIG key file", "A file of keys, one 'name algorithm secret' per line.").build());
+		ret.add(setting(PROP_TSIG_KEYS, SettingType.SECRET, s, "TSIG keys", "Keys given here instead of, or as well as, the key file.").advanced(true).build());
 		ret.add(span(PROP_TSIG_FUDGE, s, "TSIG clock difference", "Largest clock difference accepted. A number alone is seconds.", "5m")
 				.unit(TimeUnit.SECONDS).advanced(true).build());
 
@@ -3742,6 +3748,27 @@ public class DnsServer extends ParleyServer
 				String.valueOf(Edns.DEFAULT_UDP_SIZE)).min(512).advanced(true).build());
 		ret.add(number(PROP_UDP_PROC_COUNT, s, "UDP threads", "Threads that read UDP requests.", "10").min(1).advanced(true).build());
 		ret.add(flag(PROP_DEBUG, s, "Debug", "Extra debug output.", "true").advanced(true).build());
+		ret.add(path(UDPProsessor.PROP_UDP_DUMP_FILE, s, "UDP dump file", "UDP packets are written to it, to look into a problem.").advanced(true).build());
+
+		//  The resolver, which looks names up for this server. Its defaults are in Resolver and ResolverThread.
+		s = "Recursion";
+		ret.add(number(Resolver.PROP_RESOLVER_COUNT, s, "Resolver threads", "Threads that look names up.", "10").min(0).advanced(true).build());
+		ret.add(number(ResolverThread.PROP_RESOLVER_BACKLOG, s, "Lookup queue", "Lookups that may wait for a resolver thread.",
+				String.valueOf(ResolverThread.DEFAULT_MAX_BACKLOG)).advanced(true).build());
+		ret.add(span(ResolverThread.PROP_RESOLVER_MAX_QUEUE_AGE, s, "Longest wait in the queue", "A lookup that waited longer is dropped.", "3s").advanced(true).build());
+		ret.add(flag(ResolverThread.PROP_RESOLVER_VIRTUAL_THREADS, s, "Virtual threads", "Run the resolver on virtual threads.", null).advanced(true).build());
+		ret.add(span(Resolver.PROP_RESOLVE_TIMEOUT, s, "Lookup time limit", "The most time one lookup may take.", null).advanced(true).build());
+		ret.add(number(Resolver.PROP_MAX_DELEGATIONS, s, "Delegations kept", "The most delegations remembered.", null).advanced(true).build());
+		ret.add(span(Resolver.PROP_DELEGATION_MAX_AGE, s, "Delegation age", "The longest a delegation is remembered.", null).advanced(true).build());
+		ret.add(number(Resolver.PROP_MAX_CACHE_ENTRIES, s, "Cache entries", "The most answers cached.", null).advanced(true).build());
+		ret.add(span(Resolver.PROP_MAX_DNS_CACHE_AGE, s, "Cache age", "The longest an answer is cached.", null).advanced(true).build());
+		ret.add(span(Resolver.PROP_MAX_NEGATIVE_TTL, s, "Cache age of \"no such name\"", "A number alone is seconds.", null)
+				.unit(TimeUnit.SECONDS).advanced(true).build());
+		ret.add(span(Resolver.PROP_CACHE_SWEEP_INTERVAL, s, "Cache clean interval", "How often expired answers are removed.", "60s").advanced(true).build());
+		ret.add(span(Resolver.PROP_UPSTREAM_HOLD_OFF_MIN, s, "Shortest pause for a silent server", "A server that doesn't answer is left alone at least this long.", null).advanced(true).build());
+		ret.add(span(Resolver.PROP_UPSTREAM_HOLD_OFF_MAX, s, "Longest pause for a silent server", "A server that keeps failing is left alone this long.", null).advanced(true).build());
+		ret.add(flag(Resolver.PROP_DNSSEC_VALIDATION, s, "DNSSEC validation", "Check the signatures of looked up answers.", "false").build());
+		ret.add(path(Resolver.PROP_DNSSEC_TRUST_ANCHORS, s, "Trust anchors file", "Empty: the root's. A relative path is in the DNS folder.").advanced(true).build());
 		return ret;
 	}
 
