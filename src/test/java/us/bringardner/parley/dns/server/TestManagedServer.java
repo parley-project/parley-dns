@@ -124,7 +124,6 @@ public class TestManagedServer {
 			assertEquals(null, managed.getProperty(marker));
 		} finally {
 			managed.stop(10_000);
-			us.bringardner.parley.core.BaseObject.clearSettings();
 		}
 	}
 

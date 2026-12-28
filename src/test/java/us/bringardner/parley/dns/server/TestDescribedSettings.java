@@ -14,7 +14,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import us.bringardner.parley.core.BaseObject;
 import us.bringardner.parley.core.setting.SettingDescriptor;
 import us.bringardner.parley.dns.resolve.Resolver;
 import us.bringardner.parley.dns.resolve.ResolverThread;
@@ -29,7 +28,6 @@ public class TestDescribedSettings {
 	@AfterEach
 	public void clear() {
 		System.clearProperty(DnsServer.PROP_DNS_PROPERTIES);
-		BaseObject.clearSettings();
 	}
 
 	@Test

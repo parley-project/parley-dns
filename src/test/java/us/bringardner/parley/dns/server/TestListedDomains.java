@@ -380,14 +380,9 @@ public class TestListedDomains {
 		java.util.Properties handed = new java.util.Properties();
 		handed.setProperty(other.propertyName("configFile"), TestFiles.setting(file));
 		other.setConfiguration(handed);
-		try {
-			other.loadSettings();
-			us.bringardner.parley.core.BaseObject.clearSettings();
-			other.loadZones();
-			assertEquals("[mine.example]", other.getListedDomains().toString());
-		} finally {
-			us.bringardner.parley.core.BaseObject.clearSettings();
-		}
+		other.loadSettings();
+		other.loadZones();
+		assertEquals("[mine.example]", other.getListedDomains().toString());
 	}
 
 	@Test
