@@ -22,9 +22,9 @@ import us.bringardner.parley.dns.resolve.ResolverThread;
 /** Every setting of a DNS server has a descriptor. No server is started. */
 public class TestDescribedSettings {
 
-	/** Not settings of a server: the file's own name, two that are no longer used, and the process's */
+	/** Not settings of a server: the file's own name, one that is no longer used, and the process's */
 	private static final Set<String> NOT_DESCRIBED = Set.of(DnsServer.PROP_DNS_PROPERTIES, DnsServer.PROP_DEFAULT_ZONE,
-			DnsServer.PROP_TCP_TIMEOUT, DnsServer.PROP_EXIT_ON_FATAL_ERROR);
+			DnsServer.PROP_EXIT_ON_FATAL_ERROR);
 
 	@AfterEach
 	public void clear() {

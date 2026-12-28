@@ -59,7 +59,6 @@ parley.dns.tcpMaxConnections
 parley.dns.tcpMaxConnectionsPerClient
 parley.dns.tcpPort
 parley.dns.tcpProcCount
-parley.dns.tcpTimeout
 parley.dns.timeout
 parley.dns.tsigFudge
 parley.dns.tsigKeyFile

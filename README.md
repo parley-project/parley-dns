@@ -373,7 +373,7 @@ TCP is served by parley-net's `NioServer` (a few reactor threads read and write 
 | `parley.dns.udpPort` / `parley.dns.tcpPort` | `parley.dns.port` | Per-protocol port |
 | `parley.dns.udpBindAddress` / `parley.dns.tcpBindAddress` | `parley.dns.bindAddress` | Per-protocol listen address |
 | `parley.dns.timeout` | `5s` | Socket timeout for both protocols |
-| `parley.dns.udpTimeout` / `parley.dns.tcpTimeout` | `parley.dns.timeout` | Per-protocol socket timeouts; how often the UDP listeners check for shutdown (TCP: no longer used) |
+| `parley.dns.udpTimeout` | `parley.dns.timeout` | Per-protocol socket timeouts; how often the UDP listeners check for shutdown |
 | `parley.dns.udpProcCount` | 10 | UDP listener threads |
 | `parley.dns.tcpProcCount` | 1 | TCP reactor threads, which read and write every connection (requests are answered on a pool of up to `parley.dns.tcpMaxConnections` threads) |
 | `parley.dns.tcpBacklog` | 10 | TCP listen backlog |

@@ -82,7 +82,7 @@ public class TestServerConfig {
 		props.putAll(extra);
 		Map<String,String> saved = new HashMap<String,String>();
 		String [] alsoClear = {DnsServer.PROP_UDP_TIMEOUT,
-				DnsServer.PROP_TCP_TIMEOUT, DnsServer.PROP_TIMEOUT, DnsServer.PROP_BIND_ADDRESS,
+				DnsServer.PROP_TIMEOUT, DnsServer.PROP_BIND_ADDRESS,
 				DnsServer.PROP_TCP_BIND_ADDRESS};
 		for(String k : alsoClear) {
 			saved.put(k, System.getProperty(k));
@@ -156,8 +156,8 @@ public class TestServerConfig {
 	}
 
 	@Test
-	public void tcpTimeoutAndDefaults() throws Exception {
-		withServer(props(DnsServer.PROP_TIMEOUT,"3000", DnsServer.PROP_TCP_TIMEOUT,"4321"), s -> {
+	public void timeoutAndDefaults() throws Exception {
+		withServer(props(DnsServer.PROP_TIMEOUT,"3000"), s -> {
 			assertEquals(3000, UDPProsessor.getSock().getSoTimeout());
 			assertTrue(s.getLocalPort() > 0);
 		});
@@ -182,7 +182,7 @@ public class TestServerConfig {
 
 	@Test
 	public void emptyValueMeansDefault() throws Exception {
-		withServer(props(DnsServer.PROP_TCP_TIMEOUT,"  ", DnsServer.PROP_TIMEOUT,"2500"), s -> {
+		withServer(props(DnsServer.PROP_UDP_TIMEOUT,"  ", DnsServer.PROP_TIMEOUT,"2500"), s -> {
 			assertTrue(s.getLocalPort() > 0);
 		});
 	}

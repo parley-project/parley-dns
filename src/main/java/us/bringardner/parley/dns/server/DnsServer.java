@@ -89,7 +89,6 @@ public class DnsServer extends ParleyServer
 	public static final String PROP_DEFAULT_ZONE = "parley.dns.masterZone";
 	/** The default records' file when {@link #PROP_SHARED_ZONE} is not set, in the data store */
 	public static final String DEFAULT_SHARED_ZONE = "shared.zone";
-	private boolean primaryDomainNoted;
 	public static final String PROP_DNS_PROPERTIES = "parley.dns.configFile";
 	public static final String PROP_DEBUG = "parley.dns.debug";
 	public static final String PROP_JDNS_RA = "parley.dns.recursionAvailable";
@@ -109,7 +108,6 @@ public class DnsServer extends ParleyServer
 	public static final String PROP_TCP_PORT = "parley.dns.tcpPort";	
 	public static final String PROP_TCP_BIND_ADDRESS = "parley.dns.tcpBindAddress";
 	public static final String PROP_TCP_BACKLOG = "parley.dns.tcpBacklog";
-	public static final String PROP_TCP_TIMEOUT = "parley.dns.tcpTimeout";
 	/** Most TCP connections served at once (default 64). */
 	public static final String PROP_TCP_MAX_CONNECTIONS = "parley.dns.tcpMaxConnections";
 	/** An idle TCP connection is closed after this many ms (default 10000). */
@@ -1109,10 +1107,6 @@ public class DnsServer extends ParleyServer
 			makeDefaultRecords(hasDomains);
 		}
 		readSharedZone();
-		if( getProperty(PROP_DEFAULT_ZONE,null) != null && !primaryDomainNoted ) {
-			primaryDomainNoted = true;
-			log(PROP_DEFAULT_ZONE+" is no longer used and can be removed");
-		}
 		try {
 			if( !zoneDir.exists() ) {
 				throw new IOException("The zone folder "+zoneDir+" ("+PROP_ZONE_DIR+") doesn't exist");

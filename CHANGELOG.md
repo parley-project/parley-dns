@@ -2,6 +2,11 @@
 
 ## parley-dns 2.0.0 (unreleased)
 
+### Removed (2026-12-28: settings that did nothing)
+- `parley.dns.tcpTimeout` and `DnsServer.PROP_TCP_TIMEOUT`: it was never read.
+- `parley.dns.masterZone` in a settings file no longer logs that it is unused. It is still ignored without a warning,
+  because `parley-servers-setup` writes it.
+
 ### Removed (2026-12-28: `parley.dns.fileSource`)
 - `parley.dns.fileSource` and its `parley.dns.fileSource.<key>` connection settings are gone, with
   `DnsFiles.factory` and `DnsServer.getFileSourceFactory()`. To keep the server's files on another file system, name
