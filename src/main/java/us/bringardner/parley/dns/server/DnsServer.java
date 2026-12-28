@@ -1844,6 +1844,7 @@ public class DnsServer extends ParleyServer
 			public void startAndWait(long timeoutMillis) throws IOException {
 				//  (a server stopped before in this JVM left the flag set)
 				setShutdown(false);
+				svr.loadSettings();
 				svr.start(true);
 				try {
 					svr.awaitStarted(timeoutMillis);
