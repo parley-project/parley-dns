@@ -343,6 +343,53 @@ public class TestListedDomains {
 		assertNotNull(own.getZone("primary.test"));
 	}
 
+	/** A list of a deployment's own, with a setting no description names */
+	public static class OwnList implements us.bringardner.parley.net.server.IDomainList {
+		private String domain;
+
+		@Override
+		public void initialize(java.util.function.Function<String, String> setting) {
+			domain = setting.apply("mine");
+		}
+
+		@Override
+		public boolean contains(String name) {
+			return getDomains().contains(name);
+		}
+
+		@Override
+		public java.util.Set<String> getDomains() {
+			return domain == null ? java.util.Set.of() : java.util.Set.of(domain);
+		}
+
+		@Override
+		public void reload() {
+		}
+
+		@Override
+		public boolean reloadIfChanged() {
+			return false;
+		}
+	}
+
+	@Test
+	public void aCustomListGetsItsSettingsFromTheServersFile() throws Exception {
+		FileSource file = keys.getChild("dns.properties");
+		write(file, DnsServer.PROP_DOMAIN_LIST+"="+OwnList.class.getName()+"\n"+DnsServer.PROP_DOMAIN_LIST+".mine=mine.example\n");
+		DnsServer other = new DnsServer();
+		java.util.Properties handed = new java.util.Properties();
+		handed.setProperty(other.propertyName("configFile"), TestFiles.setting(file));
+		other.setConfiguration(handed);
+		try {
+			other.loadSettings();
+			us.bringardner.parley.core.BaseObject.clearSettings();
+			other.loadZones();
+			assertEquals("[mine.example]", other.getListedDomains().toString());
+		} finally {
+			us.bringardner.parley.core.BaseObject.clearSettings();
+		}
+	}
+
 	@Test
 	public void anotherSettingCanHoldTheList() throws Exception {
 		write(settings, "domains=mail.example\nzones=other.example\n");

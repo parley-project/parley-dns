@@ -1279,7 +1279,12 @@ public class DnsServer extends ParleyServer
 					list = new PropertiesDomainList(file(file), blank(key) ? null : key.trim());
 				} else {
 					list = (IDomainList)Class.forName(c).getDeclaredConstructor().newInstance();
-					list.initialize(k -> getProperty(PROP_DOMAIN_LIST+"."+k, null));
+					list.initialize(k -> {
+						//  a list of a deployment's own has settings no description names
+						String name = PROP_DOMAIN_LIST+"."+k;
+						String v = given.get(name);
+						return v != null ? v : addOnSetting(name);
+					});
 				}
 				ld = new ListedDomains(list, settings);
 				listedDomains = ld;

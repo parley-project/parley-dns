@@ -2,6 +2,9 @@
 
 ## parley-dns 2.0.0 (unreleased)
 
+### Changed (2026-12-28: a custom domain list's settings)
+- A domain list of a deployment's own (`parley.dns.domainList`) gets its settings from the server's own settings file.
+
 ### Removed (2026-12-28: settings that did nothing)
 - `parley.dns.tcpTimeout` and `DnsServer.PROP_TCP_TIMEOUT`: it was never read.
 - `parley.dns.masterZone` in a settings file no longer logs that it is unused. It is still ignored without a warning,
