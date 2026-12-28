@@ -116,29 +116,18 @@ public class DnsServer extends ParleyServer
 	public static final String PROP_TCP_IDLE_TIMEOUT = "parley.dns.tcpIdleTimeout";
 	/** Most TCP connections from one client address (default 8, 0 for no limit). */
 	public static final String PROP_TCP_MAX_CONNECTIONS_PER_CLIENT = "parley.dns.tcpMaxConnectionsPerClient";
-	/**
-	 * The file system of the server's files: a FileSourceFactory type id ({@code sftp},
-	 * {@code jdbc}, {@code memory}...), with its connection settings as
-	 * {@code parley.dns.fileSource.KEY} ({@code parley.dns.fileSource.host}...; a secret as a
-	 * reference, {@code @file:...}, {@code @keychain:...}). Every file setting
-	 * ({@link #PROP_DNS_DIR}, {@link #PROP_ZONE_DIR}, {@link #PROP_SHARED_ZONE},
-	 * {@code parley.dns.domainList.file}, {@link #PROP_TSIG_KEY_FILE}, {@link #PROP_DNSSEC_KEY_DIR},
-	 * {@code parley.dns.dnssecTrustAnchors}, {@code parley.dns.udpDumpFile}) is a path on it, or a
-	 * {@code filesource:} URL (a file system of its own); zone files' {@code $INCLUDE}s, journals
-	 * and the root hints are beside the files that name them. Default: the default file system
-	 * (the local disk). The server makes its own factory from these settings, once.
-	 */
-	public static final String PROP_FILE_SOURCE = "parley.dns.fileSource";
+	/** A setting of 2.0.0 development builds that is gone: it is only warned about */
+	private static final String REMOVED_FILE_SOURCE = "parley.dns.fileSource";
 	/**
 	 * The folder of the server's own files (default: the data store): the root hints are in it, and the relative paths
-	 * of {@link #PROP_TSIG_KEY_FILE} and {@code parley.dns.dnssecTrustAnchors} are under it. A path on the server's file
-	 * system ({@link #PROP_FILE_SOURCE}) or a {@code filesource:} URL; a relative path, here and in every other setting
+	 * of {@link #PROP_TSIG_KEY_FILE} and {@code parley.dns.dnssecTrustAnchors} are under it. A path on this machine
+	 * or a {@code filesource:} URL; a relative path, here and in every other setting
 	 * that names a file, is in the data store ({@code parley.dns.dataStore}), which the server can't start without.
 	 */
 	public static final String PROP_DNS_DIR = "parley.dns.dnsDir";
 	/**
 	 * The folder of the zone files, &lt;domain&gt;.txt (default {@code zones}, in the data
-	 * store), on the server's file system ({@link #PROP_FILE_SOURCE}) or a {@code filesource:} URL.
+	 * store), a path on this machine or a {@code filesource:} URL.
 	 */
 	public static final String PROP_ZONE_DIR = "parley.dns.zoneDir";
 	/** Addresses / networks allowed to transfer zones (AXFR), e.g. "192.0.2.2, 10.0.0.0/8". Default: none. */
@@ -206,8 +195,8 @@ public class DnsServer extends ParleyServer
 	 */
 	public static final String PROP_REPORT_AUTHORIZATIONS = "parley.dns.reportAuthorizations";
 	/**
-	 * Directory of the zones' DNSSEC keys (K&lt;zone&gt;.+alg+tag.key and .private), on the
-	 * server's file system ({@link #PROP_FILE_SOURCE}) or a {@code filesource:} URL. Default: the
+	 * Directory of the zones' DNSSEC keys (K&lt;zone&gt;.+alg+tag.key and .private), a path on
+	 * this machine or a {@code filesource:} URL. Default: the
 	 * zone directory. A zone with keys is signed.
 	 */
 	public static final String PROP_DNSSEC_KEY_DIR = "parley.dns.dnssecKeyDir";
@@ -254,10 +243,6 @@ public class DnsServer extends ParleyServer
 	private FileSource dnsDir;
 	//  The data store, where the server keeps its files (see requireDataStore)
 	private volatile FileSource store;
-
-	//  The file system of the server's files (parley.dns.fileSource): made once, see getFileSourceFactory
-	private volatile FileSourceFactory fileSourceFactory;
-	private final Object fileSourceLock = new Object();
 
 	/**
 	 * Immutable snapshot of the zones being served. Queries read one snapshot;
@@ -521,6 +506,10 @@ public class DnsServer extends ParleyServer
 		String tmp = null;
 
 		store = requireDataStore();
+		if( getProperty(REMOVED_FILE_SOURCE) != null ) {
+			logWarn(REMOVED_FILE_SOURCE+" is no longer used: name the file system in the data store ("
+					+propertyName(PROPERTY_DATA_STORE)+"), a filesource: URL");
+		}
 		initFromProperties();
 		if(!dnsDir.exists()) {
 			throw new IOException("The DNS folder "+dnsDir+" ("+PROP_DNS_DIR+") doesn't exist");
@@ -601,7 +590,7 @@ public class DnsServer extends ParleyServer
 				+" idleTimeout="+tcpIdleTimeout);
 
 		//  the resolver (one per JVM) with this server's settings: its configuration, or the system properties
-		us.bringardner.parley.dns.resolve.Resolver.initResolver(settings(), getFileSourceFactory(), dnsDir);
+		us.bringardner.parley.dns.resolve.Resolver.initResolver(settings(), FileSourceFactory.getDefaultFactory(), dnsDir);
 
 
 		log("JDns Server init Complete");
@@ -883,7 +872,7 @@ public class DnsServer extends ParleyServer
 			String keyFile = stringProperty(PROP_TSIG_KEY_FILE);
 			if( keyFile != null ) {
 				//  Relative to parley.dns.dnsDir, like the other files
-				keys = keys.with(Tsig.KeyRing.load(DnsFiles.resolve(getFileSourceFactory(), dnsDir, keyFile)));
+				keys = keys.with(Tsig.KeyRing.load(DnsFiles.resolve(FileSourceFactory.getDefaultFactory(), dnsDir, keyFile)));
 			}
 			setTsigKeys(keys);
 			setTsigFudge(durationSecondsProperty(PROP_TSIG_FUDGE, Tsig.DEFAULT_FUDGE));
@@ -1014,33 +1003,13 @@ public class DnsServer extends ParleyServer
 	}
 
 	/**
-	 * The file system of the server's files ({@link #PROP_FILE_SOURCE}): made, and connected, the
-	 * first time it is needed, from the settings then; the default file system when the setting
-	 * isn't set.
-	 *
-	 * @throws IOException if there is no such file system or it can't connect (tried again next time)
-	 */
-	public FileSourceFactory getFileSourceFactory() throws IOException {
-		FileSourceFactory ret = fileSourceFactory;
-		if( ret == null ) {
-			synchronized(fileSourceLock) {
-				ret = fileSourceFactory;
-				if( ret == null ) {
-					ret = DnsFiles.factory(getProperty(PROP_FILE_SOURCE), settings());
-					fileSourceFactory = ret;
-				}
-			}
-		}
-		return ret;
-	}
-
-	/**
-	 * The file a setting names: a filesource: URL (its own file system), an absolute path on the server's, or a
+	 * The file a setting names: a filesource: URL (its own file system), an absolute path on this machine, or a
 	 * relative path in the data store.
 	 */
 	private FileSource file(String value) throws IOException {
 		FileSource root = store;
-		return root == null ? getFileSourceFactory().resolve(value) : DnsFiles.resolve(getFileSourceFactory(), root, value);
+		FileSourceFactory local = FileSourceFactory.getDefaultFactory();
+		return root == null ? local.resolve(value) : DnsFiles.resolve(local, root, value);
 	}
 
 	/**
@@ -3702,7 +3671,6 @@ public class DnsServer extends ParleyServer
 		ret.add(path(PROP_DOMAIN_LIST+"."+PropertiesDomainList.FILE, s, "Domain list file", "A properties file that lists the domains, where there is no user registry.").advanced(true).build());
 		ret.add(text(PROP_DOMAIN_LIST+"."+PropertiesDomainList.KEY, s, "Domain list key", "The name in that file whose value lists the domains.").advanced(true).build());
 		ret.add(text(PROP_CATALOG_ZONE, s, "Catalog zone", "A zone listing a primary's zones (RFC 9432).").advanced(true).build());
-		ret.add(text(PROP_FILE_SOURCE, s, "File system", "The type of file system the server's files are on. Empty: the local disk.").advanced(true).build());
 
 		s = SettingSections.CONNECTIONS;
 		ret.add(number(PROP_TCP_MAX_CONNECTIONS, s, "Most TCP connections", "The most TCP connections served at once.",

@@ -2,6 +2,12 @@
 
 ## parley-dns 2.0.0 (unreleased)
 
+### Removed (2026-12-28: `parley.dns.fileSource`)
+- `parley.dns.fileSource` and its `parley.dns.fileSource.<key>` connection settings are gone, with
+  `DnsFiles.factory` and `DnsServer.getFileSourceFactory()`. To keep the server's files on another file system, name
+  it in the data store (`parley.dns.dataStore`), a `filesource:` URL. A file setting that is an absolute path is on
+  this machine. A server that still has the old setting logs a warning.
+
 ### Fixed (2026-12-28: every DNS setting has a descriptor)
 - Resolver settings (`parley.dns.resolvers`, `parley.dns.dnssecValidation`, the cache settings and the others) in a
   config file or an environment variable had no effect: they have descriptors now, so `loadSettings()` gives them to the

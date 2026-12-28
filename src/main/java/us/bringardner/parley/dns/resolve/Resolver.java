@@ -91,8 +91,8 @@ public class Resolver  extends DnsBaseClass
 	/** Validate the answers of recursive queries with DNSSEC (default false). */
 	public static final String PROP_DNSSEC_VALIDATION = "parley.dns.dnssecValidation";
 	/**
-	 * File of trust anchors (DS or DNSKEY records), on the DNS server's file system
-	 * ({@link DnsServer#PROP_FILE_SOURCE}) or a {@code filesource:} URL; a relative path is under
+	 * File of trust anchors (DS or DNSKEY records), a path on this machine or a
+	 * {@code filesource:} URL; a relative path is under
 	 * parley.dns.dnsDir. Default: the root zone's keys, built in.
 	 */
 
@@ -423,15 +423,13 @@ public class Resolver  extends DnsBaseClass
 	 * Start the resolver (one per JVM: its cache and threads are shared) with these settings: the
 	 * DNS server's own configuration, or the system properties.
 	 *
-	 * Its files (the root hints and the trust anchors) are on the file system the settings name
-	 * ({@link DnsServer#PROP_FILE_SOURCE}): a new one for a resolver alone, so a DNS server gives
-	 * its own ({@link #initResolver(Properties, FileSourceFactory)}).
 	 *
+	 * Its files (the root hints and the trust anchors) are on this machine, or named by a {@code filesource:} URL.
 	 * @param prop the settings (parley.dns.*)
 	 * @since 2.0.0
 	 */
 	public static void initResolver(Properties prop) throws IOException	{
-		initResolver(prop, DnsFiles.factory(prop));
+		initResolver(prop, FileSourceFactory.getDefaultFactory());
 	}
 
 	/**
@@ -439,7 +437,7 @@ public class Resolver  extends DnsBaseClass
 	 * {@link #PROP_DNSSEC_TRUST_ANCHORS} (a relative path is under parley.dns.dnsDir).
 	 *
 	 * @param prop the settings (parley.dns.*)
-	 * @param files the file system of the settings' paths (a DNS server's own, {@link DnsServer#getFileSourceFactory()})
+	 * @param files the file system of the settings' paths
 	 * @since 2.0.0
 	 */
 	public static void initResolver(Properties prop, FileSourceFactory files) throws IOException	{
